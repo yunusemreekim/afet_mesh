@@ -1,31 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:nearby_connections/nearby_connections.dart';
-import 'package:uuid/uuid.dart';
 
-/// Ekranda gösterilen tek bir sohbet mesajı.
-class Mesaj {
-  final String gonderen;
-  final String metin;
-  final DateTime zaman;
-  final bool benden; // true ise bu cihazdan gönderildi
+import 'mesh_transport.dart';
 
-  Mesaj({
-    required this.gonderen,
-    required this.metin,
-    required this.zaman,
-    required this.benden,
-  });
-}
-
-/// Nearby Connections ile cihazları bulan, bağlayan ve mesaj taşıyan servis.
-/// Aşama 1: mesh/flooding yok, sadece doğrudan bağlı cihazlara mesaj gider.
-class NearbyService extends ChangeNotifier {
+/// Gerçek bağlantı: Google Nearby Connections (Bluetooth + Wi-Fi).
+/// Sadece gerçek Android telefonda çalışır.
+class NearbyTransport extends MeshTransport {
   // Tüm cihazlarda AYNI olmalı; farklı serviceId'ler birbirini görmez.
   static const String serviceId = 'com.afetmesh.mesh';
 
@@ -38,11 +21,11 @@ class NearbyService extends ChangeNotifier {
   final Nearby _nearby = Nearby();
   final Random _rastgele = Random();
 
-  String takmaAd = '';
-  bool calisiyor = false;
+  String _takmaAd = '';
+  bool _calisiyor = false;
 
   /// Bağlı cihazlar: endpointId -> takma ad
-  final Map<String, String> baglilar = {};
+  final Map<String, String> _baglilar = {};
 
   /// Bulunan ama henüz bağlanmamış cihazlar: endpointId -> takma ad
   final Map<String, String> _bulunanlar = {};
@@ -54,58 +37,21 @@ class NearbyService extends ChangeNotifier {
   final Map<String, int> _denemeSayisi = {};
   final Map<String, Timer> _zamanlayicilar = {};
 
-  final List<Mesaj> mesajlar = [];
-  final List<String> loglar = [];
+  @override
+  String get ad => 'Nearby';
 
-  bool _kapatildi = false;
-
-  // ---------------------------------------------------------------------------
-  // Durum bilgisi
-  // ---------------------------------------------------------------------------
-
-  /// Ekranın üstünde gösterilen durum metni
-  String get durumMetni {
-    if (!calisiyor) return 'Kapalı';
-    if (baglilar.isEmpty) return 'Aranıyor...';
-    return '${baglilar.length} cihaz bağlı';
-  }
-
-  // ---------------------------------------------------------------------------
-  // Takma ad
-  // ---------------------------------------------------------------------------
-
-  /// Takma adı dosyadan okur; ilk açılışta "Cihaz-4F2A" gibi yeni bir ad üretip kaydeder.
-  Future<void> takmaAdiYukle() async {
-    try {
-      const kanal = MethodChannel('afet_mesh/cihaz');
-      final klasor = await kanal.invokeMethod<String>('dosyaKlasoru');
-      final dosya = File('$klasor/takma_ad.txt');
-
-      if (await dosya.exists()) {
-        takmaAd = (await dosya.readAsString()).trim();
-      }
-      if (takmaAd.isEmpty) {
-        // UUID'nin ilk 4 karakteri yeterince ayırt edici
-        final kod = const Uuid().v4().replaceAll('-', '').substring(0, 4).toUpperCase();
-        takmaAd = 'Cihaz-$kod';
-        await dosya.writeAsString(takmaAd);
-        _log('Yeni takma ad üretildi: $takmaAd');
-      }
-    } catch (e) {
-      // Dosya okunamazsa bile uygulama çalışsın: geçici ad kullan
-      takmaAd = 'Cihaz-${_rastgele.nextInt(0xFFFF).toRadixString(16).toUpperCase().padLeft(4, '0')}';
-      _log('HATA takma ad dosyası: $e (geçici ad: $takmaAd)');
-    }
-    _bildir();
-  }
+  @override
+  bool get izinGerektirir => true;
 
   // ---------------------------------------------------------------------------
   // Başlat / Durdur
   // ---------------------------------------------------------------------------
 
   /// Hem advertising (görünür ol) hem discovery (başkalarını ara) başlatır.
-  Future<bool> baslat() async {
-    if (calisiyor) return true;
+  @override
+  Future<bool> baslat(String takmaAd) async {
+    if (_calisiyor) return true;
+    _takmaAd = takmaAd;
 
     // Önceki oturumdan (ör. hot restart) kalan yayın/arama varsa temizle,
     // yoksa "zaten yayın yapılıyor" hatası alınabilir.
@@ -116,7 +62,7 @@ class NearbyService extends ChangeNotifier {
     try {
       // 1) Advertising: diğer cihazlar bizi bulabilsin
       final yayin = await _nearby.startAdvertising(
-        takmaAd,
+        _takmaAd,
         strateji,
         serviceId: serviceId,
         onConnectionInitiated: _baglantiBasladi,
@@ -127,7 +73,7 @@ class NearbyService extends ChangeNotifier {
 
       // 2) Discovery: diğer cihazları ara
       final arama = await _nearby.startDiscovery(
-        takmaAd,
+        _takmaAd,
         strateji,
         serviceId: serviceId,
         onEndpointFound: _cihazBulundu,
@@ -135,8 +81,7 @@ class NearbyService extends ChangeNotifier {
       );
       _log('Discovery başladı: $arama');
 
-      calisiyor = true;
-      _bildir();
+      _calisiyor = true;
       return true;
     } catch (e) {
       _log('HATA başlatılamadı: ${_hataMetni(e)}');
@@ -146,7 +91,9 @@ class NearbyService extends ChangeNotifier {
   }
 
   /// Yayını, aramayı ve tüm bağlantıları durdurur.
+  @override
   Future<void> durdur() async {
+    _calisiyor = false;
     for (final t in _zamanlayicilar.values) {
       t.cancel();
     }
@@ -156,14 +103,10 @@ class NearbyService extends ChangeNotifier {
     await _sessizce(_nearby.stopDiscovery);
     await _sessizce(_nearby.stopAllEndpoints);
 
-    baglilar.clear();
+    _baglilar.clear();
     _bulunanlar.clear();
     _bekleyenler.clear();
     _denemeSayisi.clear();
-
-    if (calisiyor) _log('Durduruldu');
-    calisiyor = false;
-    _bildir();
   }
 
   // ---------------------------------------------------------------------------
@@ -173,7 +116,7 @@ class NearbyService extends ChangeNotifier {
   /// Yakında aynı serviceId ile yayın yapan bir cihaz bulundu.
   void _cihazBulundu(String id, String ad, String bulunanServiceId) {
     _log('Bulundu: $ad ($id)');
-    if (baglilar.containsKey(id) || _bekleyenler.containsKey(id)) return;
+    if (_baglilar.containsKey(id) || _bekleyenler.containsKey(id)) return;
 
     _bulunanlar[id] = ad;
     _denemeSayisi[id] = 0;
@@ -183,7 +126,7 @@ class NearbyService extends ChangeNotifier {
     // Çözüm: takma adı alfabetik olarak küçük olan cihaz isteği gönderir,
     // büyük olan bekler. Karşı taraf bizi hiç bulamazsa diye büyük olan da
     // birkaç saniye sonra kendisi dener (yedek plan).
-    if (takmaAd.compareTo(ad) <= 0) {
+    if (_takmaAd.compareTo(ad) <= 0) {
       _istekGonder(id);
     } else {
       _log('$ad isteği gönderecek, bekleniyor (gelmezse 6 sn sonra ben denerim)');
@@ -197,7 +140,6 @@ class NearbyService extends ChangeNotifier {
     final ad = _bulunanlar.remove(id) ?? id;
     _zamanlayicilar.remove(id)?.cancel();
     _log('Kayboldu: $ad');
-    _bildir();
   }
 
   // ---------------------------------------------------------------------------
@@ -206,8 +148,8 @@ class NearbyService extends ChangeNotifier {
 
   /// Bulunan cihaza bağlantı isteği gönderir.
   Future<void> _istekGonder(String id) async {
-    if (!calisiyor) return;
-    if (baglilar.containsKey(id) || _bekleyenler.containsKey(id)) return;
+    if (!_calisiyor) return;
+    if (_baglilar.containsKey(id) || _bekleyenler.containsKey(id)) return;
 
     final ad = _bulunanlar[id] ?? id;
     _denemeSayisi[id] = (_denemeSayisi[id] ?? 0) + 1;
@@ -216,7 +158,7 @@ class NearbyService extends ChangeNotifier {
 
     try {
       await _nearby.requestConnection(
-        takmaAd,
+        _takmaAd,
         id,
         onConnectionInitiated: _baglantiBasladi,
         onConnectionResult: _baglantiSonucu,
@@ -229,7 +171,6 @@ class NearbyService extends ChangeNotifier {
       _log('HATA bağlantı isteği ($ad): ${_hataMetni(e)}');
       _yenidenDenemeZamanla(id, Duration(milliseconds: 1500 + _rastgele.nextInt(2500)));
     }
-    _bildir();
   }
 
   /// [sure] sonra hâlâ bağlı değilsek bağlantıyı tekrar dener.
@@ -241,7 +182,7 @@ class NearbyService extends ChangeNotifier {
     }
     _zamanlayicilar[id] = Timer(sure, () {
       _zamanlayicilar.remove(id);
-      if (calisiyor && _bulunanlar.containsKey(id)) {
+      if (_calisiyor && _bulunanlar.containsKey(id)) {
         _istekGonder(id);
       }
     });
@@ -267,11 +208,12 @@ class NearbyService extends ChangeNotifier {
     final ad = _bekleyenler.remove(id) ?? _bulunanlar[id] ?? id;
 
     if (durum == Status.CONNECTED) {
-      baglilar[id] = ad;
+      _baglilar[id] = ad;
       _bulunanlar.remove(id);
       _zamanlayicilar.remove(id)?.cancel();
       _denemeSayisi.remove(id);
       _log('BAĞLANDI: $ad');
+      onBaglandi?.call(id, ad); // üst katmana bildir
     } else {
       _log('Bağlantı başarısız ($ad): ${durum.name}');
       // Cihaz hâlâ görünüyorsa biraz sonra tekrar dene
@@ -279,89 +221,43 @@ class NearbyService extends ChangeNotifier {
         _yenidenDenemeZamanla(id, Duration(milliseconds: 2000 + _rastgele.nextInt(3000)));
       }
     }
-    _bildir();
   }
 
-  /// Bağlı bir cihazla bağlantı koptu: listeden çıkar.
+  /// Bağlı bir cihazla bağlantı koptu.
   void _baglantiKoptu(String id) {
-    final ad = baglilar.remove(id) ?? _bekleyenler.remove(id) ?? id;
+    final ad = _baglilar.remove(id) ?? _bekleyenler.remove(id) ?? id;
     _log('KOPTU: $ad');
+    onKoptu?.call(id); // üst katmana bildir
 
     // Cihaz yakında olabilir; tekrar bağlanmayı dene. Gerçekten gittiyse
     // deneme hakkı bitince vazgeçeriz.
-    if (calisiyor) {
+    if (_calisiyor) {
       _bulunanlar[id] = ad;
       _denemeSayisi[id] = 0;
       _yenidenDenemeZamanla(id, Duration(milliseconds: 2000 + _rastgele.nextInt(3000)));
     }
-    _bildir();
   }
 
   // ---------------------------------------------------------------------------
-  // Mesajlaşma
+  // Veri
   // ---------------------------------------------------------------------------
 
-  /// Gelen payload'ı UTF-8 olarak çözüp mesaj listesine ekler.
+  /// Gelen payload'ı üst katmana ham byte olarak iletir.
   void _payloadGeldi(String id, Payload payload) {
     if (payload.type != PayloadType.BYTES || payload.bytes == null) return;
-
-    // utf8.decode Türkçe karakterleri (ç, ğ, ı, ö, ş, ü) doğru çözer.
-    final metin = utf8.decode(payload.bytes!, allowMalformed: true);
-    final ad = baglilar[id] ?? _bekleyenler[id] ?? id;
-
-    mesajlar.add(Mesaj(gonderen: ad, metin: metin, zaman: DateTime.now(), benden: false));
-    _log('Mesaj geldi: $ad (${payload.bytes!.length} byte)');
-    _bildir();
+    onVeriGeldi?.call(id, payload.bytes!);
   }
 
-  /// Metni UTF-8 byte'lara çevirip bağlı TÜM cihazlara gönderir.
-  Future<bool> mesajGonder(String metin) async {
-    metin = metin.trim();
-    if (metin.isEmpty) return false;
-    if (baglilar.isEmpty) {
-      _log('Mesaj gönderilemedi: bağlı cihaz yok');
-      return false;
-    }
-
-    // String -> UTF-8 byte dizisi (Türkçe karakterler 2 byte olur)
-    final bytes = Uint8List.fromList(utf8.encode(metin));
-
-    var basarili = 0;
-    for (final entry in baglilar.entries.toList()) {
-      try {
-        await _nearby.sendBytesPayload(entry.key, bytes);
-        basarili++;
-      } catch (e) {
-        _log('HATA gönderilemedi (${entry.value}): ${_hataMetni(e)}');
-      }
-    }
-
-    mesajlar.add(Mesaj(gonderen: takmaAd, metin: metin, zaman: DateTime.now(), benden: true));
-    _log('Mesaj gönderildi: $basarili/${baglilar.length} cihaz');
-    _bildir();
-    return basarili > 0;
+  @override
+  Future<void> gonder(String id, Uint8List veri) {
+    return _nearby.sendBytesPayload(id, veri);
   }
 
   // ---------------------------------------------------------------------------
-  // Log ve yardımcılar
+  // Yardımcılar
   // ---------------------------------------------------------------------------
 
-  /// Saat damgalı log satırı ekler (en fazla 500 satır tutulur).
-  void _log(String metin) {
-    final satir = '[${saatMetni(DateTime.now(), saniye: true)}] $metin';
-    loglar.add(satir);
-    if (loglar.length > 500) loglar.removeAt(0);
-    debugPrint('AfetMesh $satir');
-    _bildir();
-  }
-
-  /// Dışarıdan (ör. ekrandan) log eklemek için
-  void log(String metin) => _log(metin);
-
-  void loglariTemizle() {
-    loglar.clear();
-    _bildir();
-  }
+  void _log(String metin) => onLog?.call(metin);
 
   /// PlatformException'larda Nearby'nin hata kodunu da göster (ör. 8002).
   String _hataMetni(Object e) {
@@ -377,22 +273,4 @@ class NearbyService extends ChangeNotifier {
       // zaten durmuş olabilir, sorun değil
     }
   }
-
-  void _bildir() {
-    if (!_kapatildi) notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _kapatildi = true;
-    durdur();
-    super.dispose();
-  }
-}
-
-/// "14:05" veya "14:05:09" biçiminde saat metni
-String saatMetni(DateTime t, {bool saniye = false}) {
-  String iki(int n) => n.toString().padLeft(2, '0');
-  final s = '${iki(t.hour)}:${iki(t.minute)}';
-  return saniye ? '$s:${iki(t.second)}' : s;
 }

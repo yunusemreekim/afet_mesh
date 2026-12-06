@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../mesh/nearby_service.dart';
+import '../mesh/mesh_service.dart';
 import '../services/izin_servisi.dart';
 
 /// Aşama 1 test ekranı: durum, bağlı cihazlar, mesajlar ve log.
@@ -14,7 +14,7 @@ class TestScreen extends StatefulWidget {
 }
 
 class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
-  final NearbyService _servis = NearbyService();
+  final MeshService _servis = MeshService();
   final TextEditingController _mesajKutusu = TextEditingController();
 
   IzinSonucu? _izinler;
@@ -27,16 +27,18 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     _hazirla();
   }
 
-  /// Açılışta: takma adı yükle, sonra izinleri iste.
+  /// Açılışta: takma adı yükle, emülatör mü bak, gerçek moddaysak izinleri iste.
   Future<void> _hazirla() async {
-    await _servis.takmaAdiYukle();
-    await _izinleriKontrolEt(iste: true);
+    await _servis.hazirla();
+    if (_servis.transport.izinGerektirir) {
+      await _izinleriKontrolEt(iste: true);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Uygulamaya geri dönünce sadece durumu oku (tekrar izin penceresi açma)
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && _servis.transport.izinGerektirir) {
       _izinleriKontrolEt(iste: false);
     }
   }
@@ -59,6 +61,11 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
 
   /// "Başlat" butonu: önce izinleri kontrol et, sonra yayın + aramayı başlat.
   Future<void> _baslat() async {
+    // Sahte transport radyo kullanmaz, izin kontrolüne gerek yok
+    if (!_servis.transport.izinGerektirir) {
+      await _servis.baslat();
+      return;
+    }
     await _izinleriKontrolEt(iste: true);
     final izin = _izinler;
     if (izin == null || !izin.izinlerTamam) {
@@ -71,6 +78,50 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     }
     final ok = await _servis.baslat();
     if (!ok) _uyar('Başlatılamadı, log alanına bakın.');
+  }
+
+  /// Ayarlardaki anahtar: gerçek Nearby <-> sahte cihazlar
+  Future<void> _transportDegistir(bool sahte) async {
+    // Gerçek moda geçerken izinler hazır olsun (çalışıyorsa hemen yeniden başlar)
+    if (!sahte) {
+      await _izinleriKontrolEt(iste: true);
+      // İzinler eksikse Nearby'yi otomatik başlatma (hata verir); önce durdur,
+      // kullanıcı izin verip kendisi Başlat'a bassın.
+      if (!(_izinler?.izinlerTamam ?? false)) await _servis.durdur();
+    }
+    await _servis.transportSec(sahte: sahte);
+  }
+
+  /// Ayarlar paneli (alttan açılır)
+  void _ayarlariAc() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: _servis,
+        builder: (context, _) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text('Ayarlar', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              SwitchListTile(
+                title: const Text('Sahte cihazlar (test modu)'),
+                subtitle: Text(_servis.emulatorMu
+                    ? 'Emülatör algılandı, otomatik açıldı'
+                    : 'Gerçek telefonda kapalı tutun (Nearby kullanılır)'),
+                value: _servis.sahteMod,
+                onChanged: _transportDegistir,
+              ),
+              ListTile(
+                dense: true,
+                title: Text('Bağlantı katmanı: ${_servis.transport.ad}'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _gonder() async {
@@ -112,7 +163,16 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Afet Mesh – Bağlantı Testi')),
+      appBar: AppBar(
+        title: const Text('Afet Mesh – Bağlantı Testi'),
+        actions: [
+          IconButton(
+            tooltip: 'Ayarlar',
+            icon: const Icon(Icons.settings),
+            onPressed: _ayarlariAc,
+          ),
+        ],
+      ),
       // Servis her değiştiğinde (notifyListeners) ekran yeniden çizilir
       body: ListenableBuilder(
         listenable: _servis,
@@ -123,6 +183,7 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _ustBilgi(),
+                if (_servis.sahteMod) _sahteModBandi(),
                 _izinUyarilari(),
                 const SizedBox(height: 4),
                 _bagliCihazlar(),
@@ -177,10 +238,27 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Sahte moddayken gerçek bağlantıyla karıştırılmasın diye turuncu bant
+  Widget _sahteModBandi() {
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.orange.shade100,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: const Text(
+        'TEST MODU: sahte cihazlar kullanılıyor (gerçek bağlantı yok)',
+        style: TextStyle(fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+
   /// Reddedilen izinler ve kapalı GPS/Bluetooth için kırmızı uyarı kutusu
   Widget _izinUyarilari() {
     final izin = _izinler;
-    if (izin == null) return const SizedBox.shrink();
+    // Sahte modda izinler önemsiz, uyarı gösterme
+    if (izin == null || _servis.sahteMod) return const SizedBox.shrink();
 
     final satirlar = <String>[
       for (final ad in izin.reddedilenler) 'İzin verilmedi: $ad',

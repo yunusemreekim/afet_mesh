@@ -18,8 +18,24 @@ class MainActivity : FlutterActivity() {
                     "sdkInt" -> result.success(Build.VERSION.SDK_INT)
                     // Uygulamaya özel dosya klasörü (takma adı burada saklıyoruz)
                     "dosyaKlasoru" -> result.success(filesDir.absolutePath)
+                    // Emülatörde mi çalışıyoruz? (sahte bağlantıyı otomatik seçmek için)
+                    "emulatorMu" -> result.success(emulatorMu())
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // Android Studio emülatörünün bilinen işaretleri (goldfish/ranchu sanal donanım,
+    // sdk_gphone model adı, "generic" parmak izi vb.)
+    private fun emulatorMu(): Boolean {
+        return Build.HARDWARE.contains("goldfish") ||
+            Build.HARDWARE.contains("ranchu") ||
+            Build.FINGERPRINT.startsWith("generic") ||
+            Build.FINGERPRINT.contains("emulator") ||
+            Build.MODEL.contains("sdk_gphone") ||
+            Build.MODEL.contains("Emulator") ||
+            Build.MODEL.contains("Android SDK built for") ||
+            Build.PRODUCT.startsWith("sdk_") ||
+            Build.PRODUCT.contains("emulator")
     }
 }

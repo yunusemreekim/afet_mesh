@@ -63,11 +63,13 @@ class IzinServisi {
       durumlar = {for (final p in izinler.keys) p: await p.status};
     }
 
-    // Verilmeyen izinlerin adlarını topla
+    // Verilmeyen izinlerin adlarını topla.
+    // Not: request() sonucunda istemediğimiz izinler de olabiliyor (Android
+    // bazı izinleri grup halinde döndürüyor), bu yüzden KENDİ listemizi geziyoruz.
     final reddedilenler = <String>[];
-    durumlar.forEach((izin, durum) {
+    izinler.forEach((izin, ad) {
+      final durum = durumlar[izin] ?? PermissionStatus.denied;
       if (!durum.isGranted) {
-        final ad = izinler[izin]!;
         reddedilenler.add(
           durum.isPermanentlyDenied ? '$ad (kalıcı reddedildi, ayarlardan açın)' : ad,
         );

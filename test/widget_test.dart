@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:afet_mesh/mesh/nearby_service.dart';
+import 'package:afet_mesh/mesh/mesh_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
