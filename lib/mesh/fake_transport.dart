@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../data/konum.dart';
 import '../data/mesaj.dart';
 import 'flooding_router.dart';
 import 'mesh_transport.dart';
@@ -50,7 +51,26 @@ class FakeTransport extends MeshTransport {
     'Okulun bahçesindeyiz',
   ];
 
+  /// Sanal telefonların bana göre yeri: (uzaklık metre, yön derece).
+  /// Hepsi 50-800 m aralığında.
+  static const Map<String, (double, double)> _yerler = {
+    'sahte-ali': (120, 40),
+    'sahte-ayse': (310, 130),
+    'sahte-mehmet': (560, 220),
+    'sahte-zeynep': (780, 300),
+  };
+
+  /// Benim konumum bilinmiyorsa sahte cihazlar bu noktanın etrafına konur
+  /// (Android emülatörünün varsayılan konumu).
+  static const Konum varsayilanMerkez = Konum(37.4220, -122.0841);
+
   final SahteTopoloji topoloji;
+
+  /// Uygulamanın (benim) güncel konumu; sahte cihazlar bunun etrafında durur
+  final Konum? Function() _merkez;
+
+  /// Sahte SOS'ların tekrar aralığı (gerçek uygulamadaki gibi 60 sn; testte kısa)
+  final Duration sosAraligi;
 
   /// Ben–Ali bağlantısı ara sıra kopsun mu?
   final bool rastgeleKopma;
@@ -65,8 +85,11 @@ class FakeTransport extends MeshTransport {
     this.topoloji = SahteTopoloji.zincir,
     this.rastgeleKopma = false,
     this.otomatikMesaj = true,
+    this.sosAraligi = const Duration(seconds: 60),
+    Konum? Function()? merkez,
     Duration Function()? gecikme,
-  }) : _gecikme = gecikme ?? _varsayilanGecikme;
+  })  : _gecikme = gecikme ?? _varsayilanGecikme,
+        _merkez = merkez ?? (() => null);
 
   static final Random _rastgele = Random();
 
@@ -86,6 +109,12 @@ class FakeTransport extends MeshTransport {
 
   final List<Timer> _zamanlayicilar = [];
   Timer? _kopmaZamanlayici;
+
+  /// Sahte cihazların süren SOS olayları: cihazId -> (olayId, tekrar zamanlayıcısı)
+  final Map<String, (String, Timer)> _sosOlaylari = {};
+
+  /// Sahte pil seviyeleri (her SOS tekrarında biraz azalır)
+  final Map<String, int> _piller = {};
 
   @override
   String get ad => 'Sahte (${topoloji.ad})';
@@ -129,6 +158,10 @@ class FakeTransport extends MeshTransport {
     _calisiyor = false;
     _kopmaZamanlayici?.cancel();
     _kopmaZamanlayici = null;
+    for (final sos in _sosOlaylari.values) {
+      sos.$2.cancel();
+    }
+    _sosOlaylari.clear();
     for (final t in _zamanlayicilar) {
       t.cancel();
     }
@@ -176,16 +209,79 @@ class FakeTransport extends MeshTransport {
   /// Demo/test için: bir sanal telefon kendiliğinden yeni mesaj yazar.
   void sahteMesajGonder(String cihazId, String icerik) {
     if (!_calisiyor) return;
-    final ad = sahteCihazlar[cihazId]!;
-    final mesaj = Mesaj.yeni(
+    _sahteYay(cihazId, Mesaj.yeni(
       tip: MesajTipi.MESAJ,
       gonderenId: _cihazKimligi(cihazId),
-      gonderenAd: ad,
+      gonderenAd: sahteCihazlar[cihazId]!,
       icerik: icerik,
-    );
-    // Gerçek uygulamadaki gibi: kendi mesajını kaydet, tüm komşulara gönder
+    ));
+  }
+
+  /// Demo: sanal telefon SOS başlatır; [sosAraligi]'nda bir güncel konum ve
+  /// pille tekrar eder. Her tekrar YENİ id, AYNI olayId taşır.
+  void sahteSosBaslat(String cihazId) {
+    if (!_calisiyor || _sosOlaylari.containsKey(cihazId)) return;
+    final olayId = 'sahte-olay-${DateTime.now().microsecondsSinceEpoch}';
+    _sahteSosYay(cihazId, olayId);
+    final t = Timer.periodic(sosAraligi, (_) {
+      if (_calisiyor) _sahteSosYay(cihazId, olayId);
+    });
+    _sosOlaylari[cihazId] = (olayId, t);
+  }
+
+  /// Demo: sanal telefon "güvendeyim" der: SOS tekrarı durur, aynı olayId ile
+  /// GUVENDEYIM yayılır.
+  void sahteGuvende(String cihazId) {
+    final sos = _sosOlaylari.remove(cihazId);
+    if (!_calisiyor || sos == null) return;
+    sos.$2.cancel();
+    final konum = _sahteKonum(cihazId);
+    _sahteYay(cihazId, Mesaj.yeni(
+      tip: MesajTipi.GUVENDEYIM,
+      gonderenId: _cihazKimligi(cihazId),
+      gonderenAd: sahteCihazlar[cihazId]!,
+      icerik: 'Güvendeyim',
+      enlem: konum.enlem,
+      boylam: konum.boylam,
+      pil: _piller[cihazId],
+      olayId: sos.$1,
+    ));
+  }
+
+  bool sahteSosAktifMi(String cihazId) => _sosOlaylari.containsKey(cihazId);
+
+  void _sahteSosYay(String cihazId, String olayId) {
+    // Pil her tekrarda 1-2 puan düşsün (gerçekçi görünsün)
+    final pil = (_piller[cihazId] ?? 64) - _rastgele.nextInt(2) - 1;
+    _piller[cihazId] = pil.clamp(1, 100);
+    final konum = _sahteKonum(cihazId);
+    _sahteYay(cihazId, Mesaj.yeni(
+      tip: MesajTipi.SOS,
+      gonderenId: _cihazKimligi(cihazId),
+      gonderenAd: sahteCihazlar[cihazId]!,
+      icerik: 'SOS! Yardım lazım',
+      enlem: konum.enlem,
+      boylam: konum.boylam,
+      pil: _piller[cihazId],
+      olayId: olayId,
+    ));
+  }
+
+  /// Sanal telefonun konumu: benim konumuma göre sabit uzaklık/yön, üstüne
+  /// birkaç metrelik rastgele oynama (konum güncellemesi görünsün diye).
+  Konum _sahteKonum(String cihazId) {
+    final (uzaklik, yon) = _yerler[cihazId]!;
+    final merkez = _merkez() ?? varsayilanMerkez;
+    return merkez.kaydir(uzaklik + _rastgele.nextInt(20) - 10, yon + _rastgele.nextInt(6) - 3);
+  }
+
+  /// Sanal telefonun yazdığı mesajı (gerçek uygulamadaki gibi) kendi
+  /// hafızasına kaydedip tüm komşularına gönderir.
+  void _sahteYay(String cihazId, Mesaj mesaj) {
+    final ad = sahteCihazlar[cihazId]!;
     final hedefler = _routerlar[cihazId]!.kendiMesajim(mesaj, _aktifKomsular(cihazId));
-    _log('[$ad] YENİ MESAJ "$icerik" [${mesaj.kisaId}] → ${hedefler.length} komşu');
+    final olay = mesaj.olayId == null ? '' : ' olay=${mesaj.olayId!.substring(mesaj.olayId!.length - 6)}';
+    _log('[$ad] YENİ ${mesaj.tip.name} "${mesaj.icerik}" [${mesaj.kisaId}]$olay → ${hedefler.length} komşu');
     final bytes = mesaj.toBytes();
     for (final h in hedefler) {
       _ilet(kimden: cihazId, kime: h, veri: bytes);

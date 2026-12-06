@@ -13,7 +13,10 @@ enum MesajTipi { SOS, MESAJ, GUVENDEYIM }
 /// Örnek JSON:
 /// {"id":"3f2a…","tip":"MESAJ","gonderenId":"…","gonderenAd":"Cihaz-4F2A",
 ///  "icerik":"Merhaba","enlem":null,"boylam":null,"pil":null,
-///  "zaman":"2026-12-06T12:00:00.000Z","ttl":10}
+///  "zaman":"2026-12-06T12:00:00.000Z","ttl":10,"olayId":null}
+///
+/// [olayId]: Aynı olaya ait mesajları birbirine bağlar (ör. 60 sn'de bir
+/// tekrarlanan SOS'lar ve onu kapatan GUVENDEYIM). Normal mesajda boştur.
 class Mesaj {
   /// Yeni bir mesajın başlangıç TTL'i (en fazla kaç kez iletilebileceği)
   static const int baslangicTtl = 10;
@@ -23,11 +26,12 @@ class Mesaj {
   final String gonderenId; // mesajı İLK yazan cihazın kalıcı kimliği
   final String gonderenAd; // mesajı ilk yazan cihazın takma adı
   final String icerik;
-  final double? enlem; // konum (Aşama 2'de boş, SOS'ta dolacak)
+  final double? enlem; // konum (normal mesajda boş, SOS'ta dolu olabilir)
   final double? boylam;
   final int? pil; // pil yüzdesi
   final DateTime zaman; // mesajın yazıldığı an (UTC)
   final int ttl; // kalan iletim hakkı; her adımda 1 azalır
+  final String? olayId; // aynı SOS olayının tüm mesajlarında aynı (bkz. yukarı)
 
   const Mesaj({
     required this.id,
@@ -40,6 +44,7 @@ class Mesaj {
     this.pil,
     required this.zaman,
     required this.ttl,
+    this.olayId,
   });
 
   /// Bu cihazda yazılan yeni bir mesaj: yeni UUID, şu anki zaman, tam TTL.
@@ -51,6 +56,7 @@ class Mesaj {
     double? enlem,
     double? boylam,
     int? pil,
+    String? olayId,
   }) {
     return Mesaj(
       id: const Uuid().v4(),
@@ -63,6 +69,7 @@ class Mesaj {
       pil: pil,
       zaman: DateTime.now().toUtc(),
       ttl: baslangicTtl,
+      olayId: olayId,
     );
   }
 
@@ -87,6 +94,7 @@ class Mesaj {
     int? pil,
     DateTime? zaman,
     int? ttl,
+    String? olayId,
   }) {
     return Mesaj(
       id: id ?? this.id,
@@ -99,6 +107,7 @@ class Mesaj {
       pil: pil ?? this.pil,
       zaman: zaman ?? this.zaman,
       ttl: ttl ?? this.ttl,
+      olayId: olayId ?? this.olayId,
     );
   }
 
@@ -117,6 +126,7 @@ class Mesaj {
         'pil': pil,
         'zaman': zaman.toUtc().toIso8601String(),
         'ttl': ttl,
+        'olayId': olayId,
       };
 
   /// JSON'dan mesaj oluşturur. Eksik/yanlış alan varsa [FormatException] atar;
@@ -149,6 +159,10 @@ class Mesaj {
     final ttl = json['ttl'];
     if (ttl is! int || ttl < 0) throw const FormatException('"ttl" geçersiz');
 
+    // olayId isteğe bağlı: Aşama 2'deki (olayId'siz) paketler de çözülebilsin
+    final olayId = json['olayId'];
+    if (olayId != null && olayId is! String) throw const FormatException('"olayId" metin değil');
+
     final pil = json['pil'];
     if (pil != null && pil is! int) throw const FormatException('"pil" tam sayı değil');
 
@@ -165,6 +179,7 @@ class Mesaj {
       // Kötü niyetli/hatalı bir cihaz çok büyük TTL ile ağı boğmasın diye
       // TTL'i başlangıç değeriyle sınırlıyoruz.
       ttl: ttl > baslangicTtl ? baslangicTtl : ttl,
+      olayId: olayId as String?,
     );
   }
 

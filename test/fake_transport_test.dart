@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:afet_mesh/data/konum.dart';
 import 'package:afet_mesh/data/mesaj.dart';
 import 'package:afet_mesh/mesh/fake_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -94,5 +95,36 @@ void main() {
     await bekle();
     expect(() => ag.gonder('sahte-zeynep', Uint8List(1)), throwsStateError);
     await ag.durdur();
+  });
+
+  test('Mehmet SOS: tekrarlar yeni id, aynı olayId; güvende aynı olayId ile kapanır', () async {
+    final ag = FakeTransport(
+      topoloji: SahteTopoloji.zincir,
+      otomatikMesaj: false,
+      sosAraligi: const Duration(milliseconds: 60),
+      merkez: () => const Konum(41.0, 29.0),
+      gecikme: () => const Duration(milliseconds: 2),
+    );
+    final gelenler = <Mesaj>[];
+    ag.onVeriGeldi = (id, veri) => gelenler.add(Mesaj.fromBytes(veri));
+    await ag.baslat('Ben');
+    await bekle(30);
+
+    ag.sahteSosBaslat('sahte-mehmet');
+    await bekle(150); // ilk SOS + en az 1-2 tekrar
+    ag.sahteGuvende('sahte-mehmet');
+    await bekle(50);
+    await ag.durdur();
+
+    final sosler = gelenler.where((m) => m.tip == MesajTipi.SOS).toList();
+    final guvende = gelenler.where((m) => m.tip == MesajTipi.GUVENDEYIM).single;
+    expect(sosler.length, greaterThanOrEqualTo(2));
+    expect(sosler.map((m) => m.id).toSet().length, sosler.length); // hepsi farklı id
+    expect(sosler.map((m) => m.olayId).toSet(), {guvende.olayId}); // hepsi aynı olay
+    expect(sosler.first.adimSayisi, 3); // Mehmet → Ayşe → Ali → Ben
+
+    // Sahte konum benim konumuma 50-800 m uzaklıkta
+    final uzaklik = const Konum(41.0, 29.0).mesafe(Konum(sosler.first.enlem!, sosler.first.boylam!));
+    expect(uzaklik, inInclusiveRange(50, 800));
   });
 }

@@ -70,4 +70,17 @@ void main() {
     final j = ornek.toJson()..['ttl'] = 9999;
     expect(Mesaj.fromJson(j).ttl, Mesaj.baslangicTtl);
   });
+
+  test("olayId JSON'da taşınır; olmayan eski paket de çözülür", () {
+    final sos = ornek.copyWith(olayId: 'olay-123');
+    expect(Mesaj.fromBytes(sos.toBytes()).olayId, 'olay-123');
+
+    final eski = ornek.toJson()..remove('olayId'); // Aşama 2 paketi
+    expect(Mesaj.fromJson(eski).olayId, isNull);
+  });
+
+  test('olayId metin değilse FormatException', () {
+    final j = ornek.toJson()..['olayId'] = 42;
+    expect(() => Mesaj.fromJson(j), throwsFormatException);
+  });
 }

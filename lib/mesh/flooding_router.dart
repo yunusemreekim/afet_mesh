@@ -58,6 +58,15 @@ class FloodingRouter {
     }
   }
 
+  /// Açılışta veritabanındaki son mesajların id'leriyle hafızayı doldurur
+  /// (eskiden yeniye sıralı verin). Böylece uygulama yeniden başlayınca
+  /// ağda hâlâ dolaşan eski bir mesaj "yeni" sanılıp tekrar gösterilmez.
+  void gorulenleriYukle(Iterable<String> mesajIdleri) {
+    for (final id in mesajIdleri) {
+      _kaydet(id);
+    }
+  }
+
   /// Bu cihazda yazılan yeni mesaj: id'yi kaydet (geri dönerse tanıyalım)
   /// ve TÜM komşulara gönder. TTL azaltılmaz; ilk komşu tam TTL'i görür.
   List<String> kendiMesajim(Mesaj mesaj, Iterable<String> komsular) {

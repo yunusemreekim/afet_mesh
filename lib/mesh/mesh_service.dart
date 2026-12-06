@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -5,29 +6,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
+import '../data/konum.dart';
 import '../data/mesaj.dart';
+import '../data/mesaj_kaydi.dart';
+import '../data/sos_durumu.dart';
+import '../data/veritabani.dart';
+import '../services/konum_servisi.dart';
+import '../services/pil_servisi.dart';
 import 'fake_transport.dart';
 import 'flooding_router.dart';
 import 'mesh_transport.dart';
 import 'nearby_transport.dart';
 
-/// Ekrandaki mesaj listesinin bir satırı: mesajın kendisi + bize nasıl geldiği.
-class MesajKaydi {
-  final Mesaj mesaj;
-  final bool benden; // true ise bu cihazda yazıldı
-  final String? uzerinden; // hangi komşu üzerinden geldi (takma ad)
-  final DateTime alinma; // bu cihaza ulaştığı an
-
-  MesajKaydi({
-    required this.mesaj,
-    required this.benden,
-    this.uzerinden,
-    required this.alinma,
-  });
-
-  /// Kaç adımda geldi (kendi mesajım için 0)
-  int get adim => benden ? 0 : mesaj.adimSayisi;
-}
+// Ekran MesajKaydi ve SosDurumu'nu bu dosya üzerinden kullanabilsin
+export '../data/mesaj_kaydi.dart';
+export '../data/sos_durumu.dart';
 
 /// Uygulamanın ağ durumunu tutan servis (ekran bunu dinler).
 ///
@@ -62,6 +55,34 @@ class MeshService extends ChangeNotifier {
 
   final List<MesajKaydi> mesajlar = [];
   final List<String> loglar = [];
+
+  /// Kalıcı kayıt (mesajlar, cihazlar)
+  final DatabaseHelper _db = DatabaseHelper.instance;
+
+  // --- Konum ---
+
+  /// Benim son bilinen konumum (SOS'lara uzaklık için), 60 sn'de bir yenilenir
+  Konum? benimKonumum;
+  String? konumHatasi; // konum alınamadıysa nedeni
+  Timer? _konumZamanlayici;
+
+  // --- SOS ---
+
+  /// SOS'un tekrar yayılma aralığı
+  static const Duration sosTekrarAraligi = Duration(seconds: 60);
+
+  /// Benim SOS'um aktif mi, hangi olaya ait, en son ne zaman yayıldı
+  bool sosAktif = false;
+  String? _sosOlayId;
+  Timer? _sosZamanlayici;
+  DateTime? sonSosYayini;
+  bool sonSosKonumlu = false;
+
+  /// Başkalarının SOS'ları: olayId -> özet (aynı olayın tekrarları tek satır)
+  final Map<String, SosDurumu> _sosler = {};
+
+  /// Ekrandaki "Aktif SOS'lar" listesi: aktifler üstte, güvende olanlar altta
+  List<SosDurumu> get sosListesi => SosDurumu.sirala(_sosler.values);
 
   // --- Gerçek mod test ayarı: izinli cihazlar ---
 
@@ -100,6 +121,7 @@ class MeshService extends ChangeNotifier {
     await _kimligiYukle();
     await _izinlileriYukle();
     _router = FloodingRouter(benimId: cihazId);
+    await _veritabaniniYukle();
 
     try {
       emulatorMu = await _kanal.invokeMethod<bool>('emulatorMu') ?? false;
@@ -109,6 +131,56 @@ class MeshService extends ChangeNotifier {
     if (emulatorMu) {
       _log('Emülatör algılandı → sahte cihazlar kullanılacak');
       await transportSec(sahte: true);
+    }
+
+    // Konumumu şimdi ve 60 sn'de bir güncelle (SOS'lara uzaklık için)
+    unawaited(_konumuGuncelle(izinIste: true));
+    _konumZamanlayici = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _konumuGuncelle(izinIste: false),
+    );
+    _bildir();
+  }
+
+  /// Veritabanını açar; eski mesajları ekrana, id'lerini router hafızasına,
+  /// SOS'ları listeye yükler.
+  Future<void> _veritabaniniYukle() async {
+    try {
+      await _db.ac();
+      await _db.tumCihazlarKopuk();
+
+      final eskiMesajlar = await _db.sonMesajlar(limit: 200);
+      mesajlar.insertAll(0, eskiMesajlar);
+
+      // Yeniden başlatma sonrası eski bir mesaj tekrar gelirse "yeni" sanılmasın
+      final idler = await _db.sonMesajIdleri(limit: 1000);
+      _router.gorulenleriYukle(idler);
+
+      _sosler.addAll(SosDurumu.listeOlustur(await _db.sosMesajlari()));
+      _log('Veritabanı: ${eskiMesajlar.length} mesaj yüklendi, '
+          '${idler.length} id hafızada, ${_sosler.length} SOS olayı');
+    } catch (e) {
+      _log('HATA veritabanı açılamadı: $e (mesajlar kaydedilmeyecek)');
+    }
+  }
+
+  /// Veritabanı işlemini arka planda çalıştırır; hata olursa sadece log'a yazar.
+  void _dbIslem(Future<void> Function() islem) {
+    if (!_db.acikMi) return;
+    islem().catchError((Object e) => _log('HATA veritabanı: $e'));
+  }
+
+  /// Konumumu yeniler (alınamazsa eski konum korunur).
+  Future<void> _konumuGuncelle({required bool izinIste}) async {
+    final sonuc = await KonumServisi.konumAl(izinIste: izinIste);
+    final ilkKonum = benimKonumum == null && sonuc.konum != null;
+    if (sonuc.konum != null) benimKonumum = sonuc.konum;
+    // Sadece durum değişince log'a yaz (ilk konum ya da hata değişti)
+    if (ilkKonum || sonuc.hata != konumHatasi) {
+      konumHatasi = sonuc.hata;
+      _log(sonuc.konum != null
+          ? 'Konumum: ${sonuc.konum}${sonuc.hata != null ? ' (${sonuc.hata})' : ''}'
+          : 'Konum alınamadı: ${sonuc.hata}');
     }
     _bildir();
   }
@@ -156,6 +228,7 @@ class MeshService extends ChangeNotifier {
   FakeTransport _yeniSahte() => FakeTransport(
         topoloji: sahteTopoloji,
         rastgeleKopma: sahteRastgeleKopma,
+        merkez: () => benimKonumum, // sahte cihazlar benim etrafımda dursun
       );
 
   /// Gerçek (Nearby) ve sahte transport arasında geçiş yapar.
@@ -197,15 +270,35 @@ class MeshService extends ChangeNotifier {
     if (t is FakeTransport) t.sahteMesajGonder(cihazId, icerik);
   }
 
+  /// Demo: sahte cihaz SOS başlatsın / güvende olsun
+  void sahteSosBaslat(String cihazId) {
+    final t = _transport;
+    if (t is FakeTransport) t.sahteSosBaslat(cihazId);
+    _bildir();
+  }
+
+  void sahteGuvende(String cihazId) {
+    final t = _transport;
+    if (t is FakeTransport) t.sahteGuvende(cihazId);
+    _bildir();
+  }
+
+  bool sahteSosAktifMi(String cihazId) {
+    final t = _transport;
+    return t is FakeTransport && t.sahteSosAktifMi(cihazId);
+  }
+
   /// Transport'tan gelen olayları bu servise yönlendirir.
   void _olaylariBagla(MeshTransport t) {
     t.onLog = _log;
     t.onBaglandi = (id, ad) {
       baglilar[id] = ad;
+      _dbIslem(() => _db.cihazGoruldu(ad, bagli: true, endpointId: id));
       _bildir();
     };
     t.onKoptu = (id) {
-      baglilar.remove(id);
+      final ad = baglilar.remove(id);
+      if (ad != null) _dbIslem(() => _db.cihazGoruldu(ad, bagli: false, endpointId: id));
       _bildir();
     };
     t.onVeriGeldi = _paketGeldi;
@@ -234,6 +327,7 @@ class MeshService extends ChangeNotifier {
     final calisiyorduk = calisiyor;
     await _transport.durdur();
     baglilar.clear();
+    _dbIslem(_db.tumCihazlarKopuk);
     calisiyor = false;
     if (calisiyorduk) _log('Durduruldu');
     _bildir();
@@ -269,14 +363,26 @@ class MeshService extends ChangeNotifier {
         _log('TEKRAR, ATILDI (kimden: $komsuAd) $etiket');
 
       case Karar.yeni:
-        mesajlar.add(MesajKaydi(
+        final kayit = MesajKaydi(
           mesaj: mesaj,
           benden: false,
           uzerinden: komsuAd,
           alinma: DateTime.now(),
-        ));
+        );
+        mesajlar.add(kayit);
+        _dbIslem(() => _db.mesajKaydet(kayit));
         _log('ALINDI (${mesaj.adimSayisi} adım, ${mesaj.gonderenAd} yazdı, '
             '$komsuAd üzerinden) $etiket');
+
+        // SOS / GUVENDEYIM ise aynı olay_id'li satırı güncelle
+        if (SosDurumu.ilgiliMi(mesaj)) {
+          final olay = SosDurumu.olayKimligi(mesaj);
+          final yeniOlay = !_sosler.containsKey(olay);
+          _sosler[olay] = SosDurumu.birlestir(_sosler[olay], kayit);
+          _log('${mesaj.tip.name} ${mesaj.gonderenAd}: '
+              '${yeniOlay ? 'yeni olay' : '${_sosler[olay]!.tekrarSayisi}. mesaj, aynı olay'}, '
+              'konum ${mesaj.enlem != null ? 'var' : 'yok'}, pil ${mesaj.pil ?? '?'}');
+        }
 
         final kopya = sonuc.iletilecek;
         if (kopya == null) {
@@ -309,14 +415,96 @@ class MeshService extends ChangeNotifier {
       gonderenAd: takmaAd,
       icerik: metin,
     );
+    return await _kendiMesajimiYay(mesaj) > 0;
+  }
+
+  /// Bu cihazda yazılan bir mesajı yayar, kaydeder, ekrana ekler.
+  /// Kaç komşuya gönderildiğini döner (bağlı kimse yoksa 0; yine de kaydedilir).
+  Future<int> _kendiMesajimiYay(Mesaj mesaj) async {
     // Router id'yi kaydeder: mesaj dolaşıp geri gelirse tanıyacağız
     final hedefler = _router.kendiMesajim(mesaj, baglilar.keys);
     final n = await _paketiGonder(mesaj, hedefler);
 
-    mesajlar.add(MesajKaydi(mesaj: mesaj, benden: true, alinma: DateTime.now()));
-    _log('GÖNDERİLDİ ($n/${hedefler.length} cihaza) "$metin" [${mesaj.kisaId}]');
+    final kayit = MesajKaydi(mesaj: mesaj, benden: true, alinma: DateTime.now());
+    mesajlar.add(kayit);
+    _dbIslem(() => _db.mesajKaydet(kayit));
+    _log('GÖNDERİLDİ ${mesaj.tip.name} ($n/${hedefler.length} cihaza) '
+        '"${mesaj.icerik}" [${mesaj.kisaId}]');
     _bildir();
-    return n > 0;
+    return n;
+  }
+
+  // ---------------------------------------------------------------------------
+  // SOS
+  // ---------------------------------------------------------------------------
+
+  /// SOS'u başlatır: hemen bir SOS yayar, sonra 60 sn'de bir tekrarlar.
+  /// Tüm tekrarlar aynı olay_id'yi, her biri farklı mesaj id'sini taşır.
+  Future<void> sosBaslat() async {
+    if (sosAktif) return;
+    sosAktif = true;
+    _sosOlayId = const Uuid().v4();
+    _log('SOS BAŞLADI (olay ${_sosOlayId!.substring(0, 8)}), '
+        '${sosTekrarAraligi.inSeconds} sn\'de bir tekrarlanacak');
+    _bildir();
+
+    await _sosYay();
+    _sosZamanlayici = Timer.periodic(sosTekrarAraligi, (_) => _sosYay());
+  }
+
+  /// Güncel konum ve pille YENİ bir SOS mesajı (aynı olay_id) yayar.
+  Future<void> _sosYay() async {
+    final olayId = _sosOlayId;
+    if (!sosAktif || olayId == null) return;
+
+    // Konum alınamazsa (izin/GPS/10 sn zaman aşımı) SOS yine gider, konum boş
+    final konum = await KonumServisi.konumAl(izinIste: true);
+    if (konum.konum != null) benimKonumum = konum.konum;
+    final pil = await PilServisi.pilAl();
+    if (!sosAktif || _sosOlayId != olayId) return; // bu arada "Güvendeyim" dendiyse
+
+    final mesaj = Mesaj.yeni(
+      tip: MesajTipi.SOS,
+      gonderenId: cihazId,
+      gonderenAd: takmaAd,
+      icerik: 'SOS! Yardım lazım',
+      enlem: konum.konum?.enlem,
+      boylam: konum.konum?.boylam,
+      pil: pil,
+      olayId: olayId,
+    );
+    sonSosYayini = DateTime.now();
+    sonSosKonumlu = konum.konum != null;
+    if (konum.hata != null) _log('SOS konumu: ${konum.hata}');
+
+    final n = await _kendiMesajimiYay(mesaj);
+    if (n == 0) _log('SOS: şu an bağlı cihaz yok, ${sosTekrarAraligi.inSeconds} sn sonra tekrar denenecek');
+  }
+
+  /// "Güvendeyim": SOS tekrarını durdurur ve aynı olay_id ile GUVENDEYIM yayar.
+  Future<void> guvendeyim() async {
+    final olayId = _sosOlayId;
+    _sosZamanlayici?.cancel();
+    _sosZamanlayici = null;
+    sosAktif = false;
+    _sosOlayId = null;
+    _bildir();
+    if (olayId == null) return;
+
+    final konum = await KonumServisi.konumAl(izinIste: false);
+    final pil = await PilServisi.pilAl();
+    final mesaj = Mesaj.yeni(
+      tip: MesajTipi.GUVENDEYIM,
+      gonderenId: cihazId,
+      gonderenAd: takmaAd,
+      icerik: 'Güvendeyim',
+      enlem: konum.konum?.enlem,
+      boylam: konum.konum?.boylam,
+      pil: pil,
+      olayId: olayId,
+    );
+    _log('GÜVENDEYİM (olay ${olayId.substring(0, 8)}), SOS durduruldu');
+    await _kendiMesajimiYay(mesaj);
   }
 
   /// Mesajı JSON -> UTF-8 byte olarak verilen komşulara yollar; başarılı sayısını döner.
@@ -410,6 +598,8 @@ class MeshService extends ChangeNotifier {
   @override
   void dispose() {
     _kapatildi = true;
+    _sosZamanlayici?.cancel();
+    _konumZamanlayici?.cancel();
     _transport.durdur();
     super.dispose();
   }

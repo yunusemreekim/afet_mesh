@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../data/mesaj.dart';
 import '../mesh/fake_transport.dart';
 import '../mesh/mesh_service.dart';
 import '../services/izin_servisi.dart';
+import 'sos_butonu.dart';
 
 /// Test ekranı: durum, bağlı cihazlar, mesajlar (adım sayısıyla) ve log.
 class TestScreen extends StatefulWidget {
@@ -174,6 +176,20 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
         enabled: _servis.calisiyor,
         onTap: () => _servis.sahteMesajYaz('sahte-zeynep', 'Merhaba, ben Zeynep'),
       ),
+      ListTile(
+        leading: const Icon(Icons.sos, color: Colors.red),
+        title: const Text('Mehmet SOS göndersin'),
+        subtitle: const Text('60 sn\'de bir güncel konum ve pille tekrar eder'),
+        enabled: _servis.calisiyor && !_servis.sahteSosAktifMi('sahte-mehmet'),
+        onTap: () => _servis.sahteSosBaslat('sahte-mehmet'),
+      ),
+      ListTile(
+        leading: const Icon(Icons.verified_user, color: Colors.green),
+        title: const Text('Mehmet güvende'),
+        subtitle: const Text('SOS durur, aynı olay_id ile GUVENDEYIM gider'),
+        enabled: _servis.sahteSosAktifMi('sahte-mehmet'),
+        onTap: () => _servis.sahteGuvende('sahte-mehmet'),
+      ),
     ];
   }
 
@@ -289,6 +305,9 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
                 _ustBilgi(),
                 if (_servis.sahteMod) _sahteModBandi(),
                 _izinUyarilari(),
+                const SizedBox(height: 6),
+                _sosAlani(),
+                if (_servis.sosListesi.isNotEmpty) _sosListesi(),
                 const SizedBox(height: 4),
                 _bagliCihazlar(),
                 const SizedBox(height: 4),
@@ -402,6 +421,105 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// SOS butonu ya da (SOS aktifken) durum bandı + Güvendeyim butonu
+  Widget _sosAlani() {
+    if (!_servis.sosAktif) {
+      return SosButonu(
+        onTetiklendi: () {
+          _servis.sosBaslat();
+          _uyar('SOS yayılıyor, 60 sn\'de bir tekrarlanacak');
+        },
+      );
+    }
+    final son = _servis.sonSosYayini;
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.red.shade700,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'SOS AKTİF\n'
+              '${son == null ? 'yayılıyor...' : 'son yayın ${saatMetni(son, saniye: true)}'}'
+              '${son == null ? '' : _servis.sonSosKonumlu ? ' · konumlu' : ' · KONUM YOK'}',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+            onPressed: _servis.guvendeyim,
+            icon: const Icon(Icons.verified_user),
+            label: const Text('Güvendeyim'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Başkalarının SOS'ları: kişi, uzaklık, pil, son güncelleme, adım.
+  /// Aynı olayın tekrarları tek satırdır; güvende olanlar gri ve en altta.
+  Widget _sosListesi() {
+    final liste = _servis.sosListesi;
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      constraints: const BoxConstraints(maxHeight: 150),
+      decoration: BoxDecoration(
+        border: Border.all(color: Colors.red.shade200),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: ListView(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+            child: Text(
+              'Aktif SOS\'lar (${liste.where((s) => !s.guvende).length})',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade800),
+            ),
+          ),
+          for (final sos in liste) _sosSatiri(sos),
+        ],
+      ),
+    );
+  }
+
+  Widget _sosSatiri(SosDurumu sos) {
+    final renk = sos.guvende ? Colors.grey : Colors.red.shade800;
+    final ben = _servis.benimKonumum;
+    final uzaklik = (sos.konum == null)
+        ? 'konum yok'
+        : (ben == null)
+            ? 'konumum bilinmiyor'
+            : _mesafeMetni(ben.mesafe(sos.konum!));
+    final detay = [
+      uzaklik,
+      'pil ${sos.pil != null ? '%${sos.pil}' : '?'}',
+      'son ${saatMetni(sos.sonGuncelleme.toLocal(), saniye: true)}',
+      '${sos.adim} adım',
+      if (sos.tekrarSayisi > 1) '${sos.tekrarSayisi} mesaj',
+    ].join(' · ');
+    return ListTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
+      leading: Icon(sos.guvende ? Icons.verified_user : Icons.sos, color: renk),
+      title: Text(
+        sos.guvende ? '${sos.gonderenAd} — GÜVENDE' : sos.gonderenAd,
+        style: TextStyle(color: renk, fontWeight: FontWeight.bold),
+      ),
+      subtitle: Text(detay, style: TextStyle(color: sos.guvende ? Colors.grey : null)),
+    );
+  }
+
+  /// 540 → "540 m", 1234 → "1,2 km"
+  String _mesafeMetni(double metre) {
+    if (metre < 1000) return '${metre.round()} m';
+    return '${(metre / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+  }
+
   /// Bağlı cihazların listesi (takma adlarıyla)
   Widget _bagliCihazlar() {
     if (_servis.baglilar.isEmpty) {
@@ -475,7 +593,11 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
                     margin: const EdgeInsets.symmetric(vertical: 2),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: m.benden ? Colors.green.shade100 : Colors.grey.shade200,
+                      color: switch (m.mesaj.tip) {
+                        MesajTipi.SOS => Colors.red.shade100,
+                        MesajTipi.GUVENDEYIM => Colors.lightGreen.shade100,
+                        MesajTipi.MESAJ => m.benden ? Colors.green.shade100 : Colors.grey.shade200,
+                      },
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Column(
