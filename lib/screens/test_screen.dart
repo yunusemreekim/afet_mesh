@@ -2,10 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../mesh/fake_transport.dart';
 import '../mesh/mesh_service.dart';
 import '../services/izin_servisi.dart';
 
-/// Aşama 1 test ekranı: durum, bağlı cihazlar, mesajlar ve log.
+/// Test ekranı: durum, bağlı cihazlar, mesajlar (adım sayısıyla) ve log.
 class TestScreen extends StatefulWidget {
   const TestScreen({super.key});
 
@@ -16,6 +17,7 @@ class TestScreen extends StatefulWidget {
 class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
   final MeshService _servis = MeshService();
   final TextEditingController _mesajKutusu = TextEditingController();
+  final TextEditingController _izinliKutusu = TextEditingController();
 
   IzinSonucu? _izinler;
 
@@ -92,36 +94,137 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     await _servis.transportSec(sahte: sahte);
   }
 
-  /// Ayarlar paneli (alttan açılır)
+  /// Ayarlar paneli (alttan açılır, kaydırılabilir)
   void _ayarlariAc() {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (context) => ListenableBuilder(
         listenable: _servis,
         builder: (context, _) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                title: Text('Ayarlar', style: TextStyle(fontWeight: FontWeight.bold)),
+          child: Padding(
+            // Klavye açılınca panel yukarı kaysın
+            padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.8),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const ListTile(
+                      title: Text('Ayarlar', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Sahte cihazlar (test modu)'),
+                      subtitle: Text(_servis.emulatorMu
+                          ? 'Emülatör algılandı, otomatik açıldı'
+                          : 'Gerçek telefonda kapalı tutun (Nearby kullanılır)'),
+                      value: _servis.sahteMod,
+                      onChanged: _transportDegistir,
+                    ),
+                    ListTile(
+                      dense: true,
+                      title: Text('Bağlantı katmanı: ${_servis.transport.ad}'),
+                    ),
+                    const Divider(),
+                    if (_servis.sahteMod) ..._sahteAgAyarlari() else ..._izinliCihazAyarlari(),
+                  ],
+                ),
               ),
-              SwitchListTile(
-                title: const Text('Sahte cihazlar (test modu)'),
-                subtitle: Text(_servis.emulatorMu
-                    ? 'Emülatör algılandı, otomatik açıldı'
-                    : 'Gerçek telefonda kapalı tutun (Nearby kullanılır)'),
-                value: _servis.sahteMod,
-                onChanged: _transportDegistir,
-              ),
-              ListTile(
-                dense: true,
-                title: Text('Bağlantı katmanı: ${_servis.transport.ad}'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// Sahte ağ: topoloji seçimi, rastgele kopma ve demo mesajı
+  List<Widget> _sahteAgAyarlari() {
+    return [
+      const ListTile(dense: true, title: Text('Sahte ağ topolojisi')),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SegmentedButton<SahteTopoloji>(
+          segments: [
+            for (final t in SahteTopoloji.values)
+              ButtonSegment(value: t, label: Text(t.ad)),
+          ],
+          selected: {_servis.sahteTopoloji},
+          onSelectionChanged: (secim) => _servis.topolojiSec(secim.first),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Text(
+          _servis.sahteTopoloji.aciklama,
+          style: const TextStyle(fontSize: 12, color: Colors.black54),
+        ),
+      ),
+      SwitchListTile(
+        title: const Text('Rastgele kopma'),
+        subtitle: const Text('Ben–Ali bağlantısı ara sıra kopup geri gelsin'),
+        value: _servis.sahteRastgeleKopma,
+        onChanged: _servis.rastgeleKopmaSec,
+      ),
+      ListTile(
+        title: const Text('Zeynep mesaj yazsın'),
+        subtitle: const Text('En uzaktaki cihazdan mesaj: kaç adımda geldiğini izle'),
+        trailing: const Icon(Icons.send),
+        enabled: _servis.calisiyor,
+        onTap: () => _servis.sahteMesajYaz('sahte-zeynep', 'Merhaba, ben Zeynep'),
+      ),
+    ];
+  }
+
+  /// Gerçek mod: sadece işaretli takma adlarla bağlantı kur
+  List<Widget> _izinliCihazAyarlari() {
+    final adlar = {..._servis.gorulenAdlar, ..._servis.izinliAdlar}.toList()..sort();
+    return [
+      SwitchListTile(
+        title: const Text('Sadece izinli cihazlarla bağlan'),
+        subtitle: const Text('Aynı odada A–B–C zinciri kurmak için. '
+            'Değişiklik yeni bağlantılarda geçerli (Durdur/Başlat).'),
+        value: _servis.izinliFiltresi,
+        onChanged: _servis.izinliFiltresiSec,
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _izinliKutusu,
+                decoration: const InputDecoration(
+                  hintText: 'Takma ad ekle (ör. Cihaz-4F2A)',
+                  isDense: true,
+                ),
+                onSubmitted: (_) => _izinliEkle(),
+              ),
+            ),
+            IconButton(icon: const Icon(Icons.add), onPressed: _izinliEkle),
+          ],
+        ),
+      ),
+      if (adlar.isEmpty)
+        const ListTile(
+          dense: true,
+          title: Text('Henüz cihaz görülmedi. Başlat\'a basınca bulunanlar burada listelenir.'),
+        ),
+      for (final ad in adlar)
+        CheckboxListTile(
+          dense: true,
+          title: Text(ad),
+          subtitle: _servis.gorulenAdlar.contains(ad) ? const Text('yakında görüldü') : null,
+          value: _servis.izinliAdlar.contains(ad),
+          onChanged: (v) => _servis.izinliAyarla(ad, v ?? false),
+        ),
+    ];
+  }
+
+  void _izinliEkle() {
+    _servis.izinliAyarla(_izinliKutusu.text, true);
+    _izinliKutusu.clear();
   }
 
   Future<void> _gonder() async {
@@ -153,6 +256,7 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _servis.dispose();
     _mesajKutusu.dispose();
+    _izinliKutusu.dispose();
     super.dispose();
   }
 
@@ -324,10 +428,13 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
         Expanded(
           child: TextField(
             controller: _mesajKutusu,
+            // Nearby byte paketleri küçük olmalı; uzun metni sınırlıyoruz
+            maxLength: 500,
             decoration: const InputDecoration(
               hintText: 'Mesaj yaz...',
               border: OutlineInputBorder(),
               isDense: true,
+              counterText: '',
             ),
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => _gonder(),
@@ -356,6 +463,12 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
               itemCount: mesajlar.length,
               itemBuilder: (context, i) {
                 final m = mesajlar[mesajlar.length - 1 - i];
+                // Başlık: "Zeynep · 14:05 · 4 adım (Ali üzerinden)"
+                final saat = saatMetni(m.mesaj.zaman.toLocal());
+                final baslik = m.benden
+                    ? 'Ben · $saat'
+                    : '${m.mesaj.gonderenAd} · $saat · ${m.adim} adım'
+                        '${m.adim > 1 ? ' (${m.uzerinden} üzerinden)' : ''}';
                 return Align(
                   alignment: m.benden ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
@@ -369,10 +482,10 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${m.benden ? 'Ben' : m.gonderen} · ${saatMetni(m.zaman)}',
+                          baslik,
                           style: const TextStyle(fontSize: 11, color: Colors.black54),
                         ),
-                        Text(m.metin),
+                        Text(m.mesaj.icerik),
                       ],
                     ),
                   ),
@@ -418,14 +531,15 @@ class _TestScreenState extends State<TestScreen> with WidgetsBindingObserver {
               itemCount: loglar.length,
               itemBuilder: (context, i) {
                 final satir = loglar[loglar.length - 1 - i];
-                final hata = satir.contains('HATA');
+                // Renk: hata kırmızı, atılan/TTL biten turuncu, diğerleri yeşil
+                final renk = satir.contains('HATA')
+                    ? Colors.redAccent
+                    : (satir.contains('ATILDI') || satir.contains('TTL BİTTİ'))
+                        ? Colors.orangeAccent
+                        : Colors.greenAccent;
                 return Text(
                   satir,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: hata ? Colors.redAccent : Colors.greenAccent,
-                  ),
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: renk),
                 );
               },
             ),

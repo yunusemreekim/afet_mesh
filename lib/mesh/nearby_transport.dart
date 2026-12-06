@@ -9,6 +9,15 @@ import 'mesh_transport.dart';
 /// Gerçek bağlantı: Google Nearby Connections (Bluetooth + Wi-Fi).
 /// Sadece gerçek Android telefonda çalışır.
 class NearbyTransport extends MeshTransport {
+  /// Test modu: bu takma adla bağlantı kurulabilir mi? (null ise herkes)
+  /// Aynı odada A–B–C zinciri kurmak için kullanılır.
+  final bool Function(String ad)? izinliMi;
+
+  /// Keşifte görülen her takma ad bildirilir (ayarlardaki listeyi doldurmak için)
+  final void Function(String ad)? onCihazGoruldu;
+
+  NearbyTransport({this.izinliMi, this.onCihazGoruldu});
+
   // Tüm cihazlarda AYNI olmalı; farklı serviceId'ler birbirini görmez.
   static const String serviceId = 'com.afetmesh.mesh';
 
@@ -116,7 +125,14 @@ class NearbyTransport extends MeshTransport {
   /// Yakında aynı serviceId ile yayın yapan bir cihaz bulundu.
   void _cihazBulundu(String id, String ad, String bulunanServiceId) {
     _log('Bulundu: $ad ($id)');
+    onCihazGoruldu?.call(ad);
     if (_baglilar.containsKey(id) || _bekleyenler.containsKey(id)) return;
+
+    // Test modu: izinli listede olmayan cihaza hiç istek gönderme
+    if (!(izinliMi?.call(ad) ?? true)) {
+      _log('İZİNLİ DEĞİL, bağlanılmadı: $ad');
+      return;
+    }
 
     _bulunanlar[id] = ad;
     _denemeSayisi[id] = 0;
@@ -193,6 +209,17 @@ class NearbyTransport extends MeshTransport {
   Future<void> _baglantiBasladi(String id, ConnectionInfo bilgi) async {
     final yon = bilgi.isIncomingConnection ? 'gelen' : 'giden';
     _log('Bağlantı isteği ($yon): ${bilgi.endpointName}');
+
+    // Test modu: izinli olmayan cihazdan gelen isteği reddet
+    if (!(izinliMi?.call(bilgi.endpointName) ?? true)) {
+      _log('İZİNLİ DEĞİL, istek reddedildi: ${bilgi.endpointName}');
+      try {
+        await _nearby.rejectConnection(id);
+      } catch (e) {
+        _log('HATA reddedilemedi: ${_hataMetni(e)}');
+      }
+      return;
+    }
     _bekleyenler[id] = bilgi.endpointName;
     _zamanlayicilar.remove(id)?.cancel(); // karşı taraf bağlanıyor, yedek denemeye gerek yok
 
