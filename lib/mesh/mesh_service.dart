@@ -21,6 +21,7 @@ import 'nearby_transport.dart';
 // Ekran MesajKaydi ve SosDurumu'nu bu dosya üzerinden kullanabilsin
 export '../data/mesaj_kaydi.dart';
 export '../data/sos_durumu.dart';
+export '../data/veritabani.dart' show CihazKaydi;
 
 /// Uygulamanın ağ durumunu tutan servis (ekran bunu dinler).
 ///
@@ -77,6 +78,23 @@ class MeshService extends ChangeNotifier {
   Timer? _sosZamanlayici;
   DateTime? sonSosYayini;
   bool sonSosKonumlu = false;
+  int? sonSosPil;
+
+  /// Biri bağlanınca SOS'u hemen yeniden yaymak için kısa bekleme
+  /// (aynı anda birkaç cihaz bağlanırsa tek yayın yapılsın)
+  Timer? _baglantiSosZamanlayici;
+
+  /// Şu an bir SOS yayını hazırlanıyor mu (konum bekleniyor olabilir)
+  bool _sosYayiliyor = false;
+
+  /// Kimse bağlı değilken söylenen "Güvendeyim": ilk bağlanan komşuya gönderilir
+  Mesaj? _bekleyenGuvendeyim;
+
+  /// İlk açılış karşılaması tamamlandı mı (ad + izin açıklaması)
+  bool karsilamaTamam = false;
+
+  /// Daha önce bağlanılan cihazlar (Yakındakiler ekranı için), en yeni üstte
+  List<CihazKaydi> cihazKayitlari = [];
 
   /// Başkalarının SOS'ları: olayId -> özet (aynı olayın tekrarları tek satır)
   final Map<String, SosDurumu> _sosler = {};
@@ -120,8 +138,10 @@ class MeshService extends ChangeNotifier {
     }
     await _kimligiYukle();
     await _izinlileriYukle();
+    karsilamaTamam = await File('$_dosyaKlasoru/karsilama_tamam.txt').exists();
     _router = FloodingRouter(benimId: cihazId);
     await _veritabaniniYukle();
+    await _cihazlariYenile();
 
     try {
       emulatorMu = await _kanal.invokeMethod<bool>('emulatorMu') ?? false;
@@ -134,12 +154,58 @@ class MeshService extends ChangeNotifier {
     }
 
     // Konumumu şimdi ve 60 sn'de bir güncelle (SOS'lara uzaklık için)
-    unawaited(_konumuGuncelle(izinIste: true));
+    // İlk açılışta izin karşılama ekranında istenir; burada pencere açma
+    unawaited(_konumuGuncelle(izinIste: karsilamaTamam));
     _konumZamanlayici = Timer.periodic(
       const Duration(seconds: 60),
       (_) => _konumuGuncelle(izinIste: false),
     );
+
+    // Uygulama SOS aktifken kapandıysa aynı olay_id ile devam et
+    await _sosaDevamEt();
     _bildir();
+  }
+
+  /// Karşılama bitti: bir daha gösterme.
+  Future<void> karsilamayiTamamla() async {
+    karsilamaTamam = true;
+    try {
+      await File('$_dosyaKlasoru/karsilama_tamam.txt').writeAsString('1');
+    } catch (e) {
+      _log('HATA karşılama bayrağı yazılamadı: $e');
+    }
+    unawaited(_konumuGuncelle(izinIste: false));
+    _bildir();
+  }
+
+  /// Takma adı değiştirir (mesajlarda görünen ad). Ağ çalışıyorsa yeni adla
+  /// yeniden başlatılır, çünkü Nearby adı yayın başlarken alır.
+  Future<void> takmaAdDegistir(String yeniAd) async {
+    yeniAd = yeniAd.trim();
+    if (yeniAd.isEmpty || yeniAd == takmaAd) return;
+    takmaAd = yeniAd;
+    try {
+      await File('$_dosyaKlasoru/takma_ad.txt').writeAsString(takmaAd);
+    } catch (e) {
+      _log('HATA takma ad yazılamadı: $e');
+    }
+    _log('Takma ad değişti: $takmaAd');
+    if (calisiyor) {
+      await durdur();
+      await baslat();
+    }
+    _bildir();
+  }
+
+  /// cihazlar tablosunu belleğe okur (Yakındakiler ekranı için)
+  Future<void> _cihazlariYenile() async {
+    if (!_db.acikMi) return;
+    try {
+      cihazKayitlari = await _db.cihazlar();
+      _bildir();
+    } catch (e) {
+      _log('HATA cihaz listesi okunamadı: $e');
+    }
   }
 
   /// Veritabanını açar; eski mesajları ekrana, id'lerini router hafızasına,
@@ -293,12 +359,21 @@ class MeshService extends ChangeNotifier {
     t.onLog = _log;
     t.onBaglandi = (id, ad) {
       baglilar[id] = ad;
-      _dbIslem(() => _db.cihazGoruldu(ad, bagli: true, endpointId: id));
+      _dbIslem(() async {
+        await _db.cihazGoruldu(ad, bagli: true, endpointId: id);
+        await _cihazlariYenile();
+      });
+      _yeniKomsuyaBekleyenleriGonder(id);
       _bildir();
     };
     t.onKoptu = (id) {
       final ad = baglilar.remove(id);
-      if (ad != null) _dbIslem(() => _db.cihazGoruldu(ad, bagli: false, endpointId: id));
+      if (ad != null) {
+        _dbIslem(() async {
+          await _db.cihazGoruldu(ad, bagli: false, endpointId: id);
+          await _cihazlariYenile();
+        });
+      }
       _bildir();
     };
     t.onVeriGeldi = _paketGeldi;
@@ -442,21 +517,93 @@ class MeshService extends ChangeNotifier {
   /// Tüm tekrarlar aynı olay_id'yi, her biri farklı mesaj id'sini taşır.
   Future<void> sosBaslat() async {
     if (sosAktif) return;
-    sosAktif = true;
     _sosOlayId = const Uuid().v4();
     _log('SOS BAŞLADI (olay ${_sosOlayId!.substring(0, 8)}), '
         '${sosTekrarAraligi.inSeconds} sn\'de bir tekrarlanacak');
-    _bildir();
+    // Uygulama kapanırsa açılışta devam edebilmek için olay_id'yi dosyaya yaz
+    await _aktifSosuKaydet(_sosOlayId);
+    await _sosuCalistir();
+  }
 
+  /// SOS'u aktif yapar, hemen yayar ve 60 sn'lik tekrarı kurar.
+  Future<void> _sosuCalistir() async {
+    sosAktif = true;
+    _bekleyenGuvendeyim = null; // yeni SOS, eski güvendeyim beklemesini geçersiz kılar
+    _bildir();
     await _sosYay();
+    _sosZamanlayici?.cancel();
     _sosZamanlayici = Timer.periodic(sosTekrarAraligi, (_) => _sosYay());
+  }
+
+  /// Açılışta: dosyada aktif SOS varsa aynı olay_id ile devam et.
+  Future<void> _sosaDevamEt() async {
+    try {
+      final dosya = File('$_dosyaKlasoru/aktif_sos.txt');
+      if (!await dosya.exists()) return;
+      final olayId = (await dosya.readAsString()).trim();
+      if (olayId.isEmpty) return;
+      _sosOlayId = olayId;
+      _log('Uygulama SOS aktifken kapanmış: SOS devam ediyor (olay ${olayId.substring(0, 8)})');
+      unawaited(_sosuCalistir());
+    } catch (e) {
+      _log('HATA aktif SOS okunamadı: $e');
+    }
+  }
+
+  /// Aktif SOS'un olay_id'sini dosyaya yazar; null ise dosyayı siler.
+  Future<void> _aktifSosuKaydet(String? olayId) async {
+    try {
+      final dosya = File('$_dosyaKlasoru/aktif_sos.txt');
+      if (olayId == null) {
+        if (await dosya.exists()) await dosya.delete();
+      } else {
+        await dosya.writeAsString(olayId);
+      }
+    } catch (e) {
+      _log('HATA aktif SOS kaydedilemedi: $e');
+    }
+  }
+
+  /// Yeni bir komşu bağlandı: bekleyen SOS/Güvendeyim varsa hemen gönder.
+  void _yeniKomsuyaBekleyenleriGonder(String komsuId) {
+    // Aktif SOS: 2 sn içinde (başka bağlantılar da gelsin diye) güncel SOS yay
+    if (sosAktif) {
+      _baglantiSosZamanlayici?.cancel();
+      _baglantiSosZamanlayici = Timer(const Duration(seconds: 2), () {
+        // Bir yayın zaten sürüyorsa (konum bekleniyor) o yayın konumu alınca
+        // yeni komşu dahil herkese gider; az önce yayıldıysa da tekrar gerekmez.
+        final son = sonSosYayini;
+        final yeniYayildi = son != null && DateTime.now().difference(son).inSeconds < 5;
+        if (_sosYayiliyor || yeniYayildi) return;
+        _log('Yeni bağlantı: aktif SOS hemen yeniden yayılıyor');
+        _sosYay();
+      });
+    }
+    // Kimse yokken söylenmiş "Güvendeyim": aynı mesajı yeni komşuya ilet
+    final g = _bekleyenGuvendeyim;
+    if (g != null) {
+      _paketiGonder(g, [komsuId]).then((n) {
+        if (n > 0) {
+          _bekleyenGuvendeyim = null;
+          _log('Bekleyen GÜVENDEYİM gönderildi (${baglilar[komsuId] ?? komsuId})');
+        }
+      });
+    }
   }
 
   /// Güncel konum ve pille YENİ bir SOS mesajı (aynı olay_id) yayar.
   Future<void> _sosYay() async {
     final olayId = _sosOlayId;
-    if (!sosAktif || olayId == null) return;
+    if (!sosAktif || olayId == null || _sosYayiliyor) return;
+    _sosYayiliyor = true;
+    try {
+      await _sosMesajiniYay(olayId);
+    } finally {
+      _sosYayiliyor = false;
+    }
+  }
 
+  Future<void> _sosMesajiniYay(String olayId) async {
     // Konum alınamazsa (izin/GPS/10 sn zaman aşımı) SOS yine gider, konum boş
     final konum = await KonumServisi.konumAl(izinIste: true);
     if (konum.konum != null) benimKonumum = konum.konum;
@@ -475,10 +622,11 @@ class MeshService extends ChangeNotifier {
     );
     sonSosYayini = DateTime.now();
     sonSosKonumlu = konum.konum != null;
+    sonSosPil = pil;
     if (konum.hata != null) _log('SOS konumu: ${konum.hata}');
 
     final n = await _kendiMesajimiYay(mesaj);
-    if (n == 0) _log('SOS: şu an bağlı cihaz yok, ${sosTekrarAraligi.inSeconds} sn sonra tekrar denenecek');
+    if (n == 0) _log('SOS: şu an bağlı cihaz yok; kaydedildi, biri bağlanınca hemen gönderilecek');
   }
 
   /// "Güvendeyim": SOS tekrarını durdurur ve aynı olay_id ile GUVENDEYIM yayar.
@@ -486,9 +634,11 @@ class MeshService extends ChangeNotifier {
     final olayId = _sosOlayId;
     _sosZamanlayici?.cancel();
     _sosZamanlayici = null;
+    _baglantiSosZamanlayici?.cancel();
     sosAktif = false;
     _sosOlayId = null;
     _bildir();
+    await _aktifSosuKaydet(null);
     if (olayId == null) return;
 
     final konum = await KonumServisi.konumAl(izinIste: false);
@@ -504,7 +654,13 @@ class MeshService extends ChangeNotifier {
       olayId: olayId,
     );
     _log('GÜVENDEYİM (olay ${olayId.substring(0, 8)}), SOS durduruldu');
-    await _kendiMesajimiYay(mesaj);
+    final n = await _kendiMesajimiYay(mesaj);
+    if (n == 0) {
+      // Kimse duymadı: karşı tarafta SOS sonsuza dek aktif görünmesin diye
+      // ilk bağlanan komşuya bu mesajı gönder
+      _bekleyenGuvendeyim = mesaj;
+      _log('GÜVENDEYİM: bağlı cihaz yok; biri bağlanınca gönderilecek');
+    }
   }
 
   /// Mesajı JSON -> UTF-8 byte olarak verilen komşulara yollar; başarılı sayısını döner.
@@ -599,6 +755,7 @@ class MeshService extends ChangeNotifier {
   void dispose() {
     _kapatildi = true;
     _sosZamanlayici?.cancel();
+    _baglantiSosZamanlayici?.cancel();
     _konumZamanlayici?.cancel();
     _transport.durdur();
     super.dispose();
