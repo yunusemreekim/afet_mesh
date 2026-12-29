@@ -7,7 +7,7 @@ class AnlamRenkleri {
   static const Color sos = Color(0xFFC62828);
   static const Color sosKoyu = Color(0xFF8E0000); // SOS ekranı arka planı / halka
   static const Color guvende = Color(0xFF2E7D32);
-  static const Color uyari = Color(0xFFE65100); // sadece TEST MODU bandı
+  static const Color uyari = Color(0xFFE65100); // TEST MODU bandı ve "sinyal kesildi"
 
   /// Pasif (güvende olmuş SOS, bağlı olmayan cihaz): temaya göre gri
   static Color pasif(BuildContext context) => Theme.of(context).colorScheme.onSurfaceVariant;
@@ -15,6 +15,10 @@ class AnlamRenkleri {
   /// Açık temada açık kırmızı, koyu temada koyu kırmızı zemin (olay kartları)
   static Color sosZemin(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? const Color(0xFF4A1414) : const Color(0xFFFFEBEE);
+
+  /// "Sinyal kesildi" kartı için turuncu zemin
+  static Color uyariZemin(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? const Color(0xFF4A2A10) : const Color(0xFFFFF3E0);
 
   static Color guvendeZemin(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? const Color(0xFF16351A) : const Color(0xFFE8F5E9);

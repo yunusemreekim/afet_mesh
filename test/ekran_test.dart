@@ -2,6 +2,7 @@ import 'package:afet_mesh/data/konum.dart';
 import 'package:afet_mesh/data/mesaj.dart';
 import 'package:afet_mesh/data/mesaj_kaydi.dart';
 import 'package:afet_mesh/data/sos_durumu.dart';
+import 'package:afet_mesh/data/toplanma_alani.dart';
 import 'package:afet_mesh/screens/bicim.dart';
 import 'package:afet_mesh/screens/mesajlar_ekrani.dart';
 import 'package:afet_mesh/screens/sos_butonu.dart';
@@ -151,6 +152,50 @@ void main() {
       expect(find.text('D'), findsOneWidget); // doğu
       expect(find.textContaining('pil %54 · 2 dk önce · 3 adım'), findsOneWidget);
       expect(find.text('Yakında yardım bekleyen kimse yok.'), findsNothing);
+    });
+
+    testWidgets('5 dk\'dır haber gelmeyen SOS "Sinyal kesildi" olarak kalır (silinmez)', (tester) async {
+      final sos = SosDurumu(
+        olayId: 'o',
+        gonderenId: 'm',
+        gonderenAd: 'Mehmet',
+        konum: null,
+        pil: 40,
+        sonGuncelleme: DateTime.now().toUtc().subtract(const Duration(minutes: 7)),
+        adim: 2,
+        guvende: false,
+        tekrarSayisi: 5,
+      );
+      expect(sos.sinyalKesildi(), isTrue);
+      await tester.pumpWidget(sarmala(YakindakilerEkrani(
+        sosler: [sos],
+        benimKonumum: null,
+        baglilar: const [],
+        gecmisCihazlar: const [],
+      )));
+      expect(find.text('Mehmet'), findsOneWidget);
+      expect(find.text('Sinyal kesildi · son konum 7 dk önce'), findsOneWidget);
+    });
+
+    testWidgets('en yakın 3 toplanma alanı uzaklıkla görünür', (tester) async {
+      const ben = Konum(41.0, 29.0);
+      ToplanmaAlani alan(int id, double metre) {
+        final k = ben.kaydir(metre, 0);
+        return ToplanmaAlani(id: id, ad: 'Alan $id (örnek)', enlem: k.enlem, boylam: k.boylam);
+      }
+
+      await tester.pumpWidget(sarmala(YakindakilerEkrani(
+        sosler: const [],
+        benimKonumum: ben,
+        baglilar: const [],
+        gecmisCihazlar: const [],
+        toplanmaAlanlari: [alan(1, 3000), alan(2, 300), alan(3, 9000), alan(4, 1200)],
+      )));
+      expect(find.text('Alan 2 (örnek)'), findsOneWidget);
+      expect(find.text('Alan 4 (örnek)'), findsOneWidget);
+      expect(find.text('Alan 1 (örnek)'), findsOneWidget);
+      expect(find.text('Alan 3 (örnek)'), findsNothing); // 4. sırada: gösterilmez
+      expect(find.text(Bicim.mesafe(ben.mesafe(alan(2, 300).konum))), findsOneWidget);
     });
   });
 

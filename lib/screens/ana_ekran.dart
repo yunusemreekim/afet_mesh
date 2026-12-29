@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../data/sync_servisi.dart';
 import '../mesh/mesh_service.dart';
 import '../services/izin_servisi.dart';
 import 'ayarlar_ekrani.dart';
@@ -13,7 +14,8 @@ import 'yakindakiler_ekrani.dart';
 /// sağ üstte ayarlar. İzin kontrolü ve ağın otomatik başlatılması burada.
 class AnaEkran extends StatefulWidget {
   final MeshService servis;
-  const AnaEkran({super.key, required this.servis});
+  final SyncServisi sync;
+  const AnaEkran({super.key, required this.servis, required this.sync});
 
   @override
   State<AnaEkran> createState() => _AnaEkranState();
@@ -119,6 +121,7 @@ class _AnaEkranState extends State<AnaEkran> with WidgetsBindingObserver {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => AyarlarEkrani(
         servis: _servis,
+        sync: widget.sync,
         onAgBaslat: agBaslat,
         onTransportDegistir: transportDegistir,
       ),
@@ -130,7 +133,8 @@ class _AnaEkranState extends State<AnaEkran> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _servis,
+      // Mesh durumu ya da senkronizasyon (toplanma alanları) değişince yeniden çiz
+      listenable: Listenable.merge([_servis, widget.sync]),
       builder: (context, _) {
         // SOS aktifken SOS sekmesinde üst çubuk da kırmızı olsun
         final kirmizi = _servis.sosAktif && _sekme == 0;
@@ -179,6 +183,7 @@ class _AnaEkranState extends State<AnaEkran> with WidgetsBindingObserver {
                 benimKonumum: _servis.benimKonumum,
                 baglilar: _servis.baglilar.values.toList(),
                 gecmisCihazlar: _servis.cihazKayitlari,
+                toplanmaAlanlari: widget.sync.toplanmaAlanlari,
               ),
             ],
           ),

@@ -55,6 +55,31 @@ void main() {
     await ag.durdur();
   });
 
+  test('Ban: banlı Zeynep\'in mesajı Mehmet\'te durur, SOS\'u bana ulaşır', () async {
+    final ag = kur(SahteTopoloji.zincir);
+    // Liste başlatmadan önce verilir; ağ kurulurken router'lara aktarılmalı
+    ag.banlilar = {'sahte-zeynep-kimlik'};
+    await ag.baslat('Ben');
+    await bekle();
+
+    ag.sahteMesajGonder('sahte-zeynep', 'Reklam');
+    await bekle();
+    expect(gelenler, isEmpty);
+    expect(loglar, contains(startsWith('[Mehmet] BANLI GÖNDEREN, ATILDI')));
+
+    ag.sahteSosBaslat('sahte-zeynep');
+    await bekle();
+    expect(gelenler.length, 1);
+    expect(Mesaj.fromBytes(gelenler.single.$2).tip, MesajTipi.SOS);
+
+    // Ban kalkınca (çalışırken) normal mesaj yine geçer
+    ag.banlilar = {};
+    ag.sahteMesajGonder('sahte-zeynep', 'Selam');
+    await bekle();
+    expect(gelenler.length, 2);
+    await ag.durdur();
+  });
+
   test('Zincir: benim mesajım Zeynep\'e 4 adımda ulaşır', () async {
     final ag = kur(SahteTopoloji.zincir);
     await ag.baslat('Ben');

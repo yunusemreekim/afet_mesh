@@ -101,6 +101,20 @@ class FakeTransport extends MeshTransport {
   /// Her sanal telefonun kendi flooding algoritması
   final Map<String, FloodingRouter> _routerlar = {};
 
+  /// Banlı gönderenler: sanal telefonlar da aynı listeyi kullanır
+  /// (gerçekte her telefon listeyi kendi senkronunda indirir).
+  Set<String> _banlilar = {};
+
+  Set<String> get banlilar => _banlilar;
+
+  /// Yeni ban listesini tüm sanal telefonların router'larına aktarır.
+  set banlilar(Set<String> liste) {
+    _banlilar = liste;
+    for (final r in _routerlar.values) {
+      r.banlilar = liste;
+    }
+  }
+
   /// Ağdaki bağlantılar: düğüm -> komşuları ("ben" dahil)
   final Map<String, Set<String>> _komsular = {};
 
@@ -176,7 +190,7 @@ class FakeTransport extends MeshTransport {
     _routerlar.clear();
     _komsular.clear();
     for (final id in sahteCihazlar.keys) {
-      _routerlar[id] = FloodingRouter(benimId: _cihazKimligi(id));
+      _routerlar[id] = FloodingRouter(benimId: _cihazKimligi(id))..banlilar = _banlilar;
     }
 
     final kenarlar = <List<String>>[
@@ -324,6 +338,8 @@ class FakeTransport extends MeshTransport {
         _log('[$ad] KENDİ MESAJIM GERİ GELDİ (kimden: $kimdenAd), ATILDI $etiket');
       case Karar.tekrar:
         _log('[$ad] TEKRAR, ATILDI (kimden: $kimdenAd) $etiket');
+      case Karar.engellendi:
+        _log('[$ad] BANLI GÖNDEREN, ATILDI (${mesaj.gonderenAd}, kimden: $kimdenAd) $etiket');
       case Karar.yeni:
         _log('[$ad] ALINDI (${mesaj.adimSayisi} adım, kimden: $kimdenAd) $etiket');
         final kopya = sonuc.iletilecek;

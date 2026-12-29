@@ -35,6 +35,14 @@
          (Kütüphane 32 diyor; permission_handler bu izni 33+ için ister.) -->
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:minSdkVersion="32" />
+
+    <!-- ===== Sunucuya senkronizasyon (Aşama 5) ===== -->
+    <!-- Flutter INTERNET iznini sadece debug derlemesine koyar; release'de de
+         sunucuya ulaşabilmek için burada açıkça istiyoruz. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- connectivity_plus: "internet geldi mi?" bilgisini okumak için -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
         android:label="Afet Mesh"
         android:name="${applicationName}"

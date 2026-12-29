@@ -54,6 +54,9 @@ class MeshService extends ChangeNotifier {
   /// Flooding kararlarını veren algoritma (kimlik yüklenince yeniden kurulur)
   FloodingRouter _router = FloodingRouter(benimId: '');
 
+  /// Sunucudaki banlı gönderen id'leri (SyncServisi indirir, main.dart buraya aktarır)
+  Set<String> _banlilar = {};
+
   final List<MesajKaydi> mesajlar = [];
   final List<String> loglar = [];
 
@@ -114,6 +117,9 @@ class MeshService extends ChangeNotifier {
   String? _dosyaKlasoru;
   bool _kapatildi = false;
 
+  /// Uygulamanın dosya klasörü (SyncServisi API adresini buraya yazar)
+  String? get dosyaKlasoru => _dosyaKlasoru;
+
   MeshService() {
     _olaylariBagla(_transport);
   }
@@ -139,7 +145,7 @@ class MeshService extends ChangeNotifier {
     await _kimligiYukle();
     await _izinlileriYukle();
     karsilamaTamam = await File('$_dosyaKlasoru/karsilama_tamam.txt').exists();
-    _router = FloodingRouter(benimId: cihazId);
+    _router = FloodingRouter(benimId: cihazId)..banlilar = _banlilar;
     await _veritabaniniYukle();
     await _cihazlariYenile();
 
@@ -295,7 +301,19 @@ class MeshService extends ChangeNotifier {
         topoloji: sahteTopoloji,
         rastgeleKopma: sahteRastgeleKopma,
         merkez: () => benimKonumum, // sahte cihazlar benim etrafımda dursun
-      );
+      )..banlilar = _banlilar;
+
+  /// Ban listesini benim router'ıma ve (sahte moddaysak) sanal telefonlara aktarır.
+  /// Router ya da sahte ağ yeniden kurulursa liste [_banlilar]'dan tekrar verilir.
+  /// (SyncServisi her bildiriminde çağrılır; liste aynıysa bir şey yapmaz.)
+  void banlilariAyarla(Set<String> liste) {
+    if (setEquals(liste, _banlilar)) return;
+    _banlilar = Set.of(liste);
+    _log('Ban listesi: ${_banlilar.length} banlı gönderen');
+    _router.banlilar = _banlilar;
+    final t = _transport;
+    if (t is FakeTransport) t.banlilar = _banlilar;
+  }
 
   /// Gerçek (Nearby) ve sahte transport arasında geçiş yapar.
   Future<void> transportSec({required bool sahte}) async {
@@ -436,6 +454,10 @@ class MeshService extends ChangeNotifier {
 
       case Karar.tekrar:
         _log('TEKRAR, ATILDI (kimden: $komsuAd) $etiket');
+
+      case Karar.engellendi:
+        // Banlı kişinin SOS dışı mesajı: ekrana/DB'ye eklenmez, iletilmez
+        _log('BANLI GÖNDEREN, ATILDI (${mesaj.gonderenAd}, kimden: $komsuAd) $etiket');
 
       case Karar.yeni:
         final kayit = MesajKaydi(

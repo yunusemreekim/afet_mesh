@@ -29,6 +29,15 @@ class SosDurumu {
     required this.tekrarSayisi,
   });
 
+  /// SOS telefonu 60 sn'de bir yeni konum yollar. Bu kadar süre hiç
+  /// güncelleme gelmediyse telefon kapanmış / ağdan kopmuş olabilir.
+  static const Duration sinyalKesilmeSuresi = Duration(minutes: 5);
+
+  /// Aktif (güvende değil) ama [sinyalKesilmeSuresi]'dir haber alınamayan SOS.
+  /// Listeden silinmez: son bilinen konum kurtarma için hâlâ değerli.
+  bool sinyalKesildi([DateTime? simdi]) =>
+      !guvende && (simdi ?? DateTime.now()).toUtc().difference(sonGuncelleme) > sinyalKesilmeSuresi;
+
   /// SOS ya da GUVENDEYIM mi? (Sadece bunlar listeye girer.)
   static bool ilgiliMi(Mesaj m) =>
       m.tip == MesajTipi.SOS || m.tip == MesajTipi.GUVENDEYIM;

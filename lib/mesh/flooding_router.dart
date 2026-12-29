@@ -7,6 +7,7 @@ enum Karar {
   yeni, // ilk kez görüldü: göster (ve TTL izin veriyorsa ilet)
   tekrar, // bu id daha önce görüldü: at
   kendiMesajim, // benim yazdığım mesaj geri döndü: at
+  engellendi, // gönderen banlı ve mesaj normal MESAJ: gösterme, kaydetme, iletme
 }
 
 /// [FloodingRouter.gelenMesaj]'ın sonucu: ne yapılacağı ve kime iletileceği
@@ -43,6 +44,10 @@ class FloodingRouter {
   /// Daha önce görülen mesaj id'leri. LinkedHashSet ekleme sırasını korur;
   /// kapasite aşılınca EN ESKİ id silinir (küme sınırsız büyümez).
   final LinkedHashSet<String> _gorulenler = LinkedHashSet<String>();
+
+  /// Sunucudan indirilen banlı gönderen id'leri (Mesaj.gonderenId).
+  /// Banlı kişinin normal mesajları ağda yayılmaz; SOS'ları yine geçer.
+  Set<String> banlilar = {};
 
   FloodingRouter({required this.benimId, this.kapasite = 1000});
 
@@ -94,12 +99,20 @@ class FloodingRouter {
     // 3) İlk kez görüyorum: kaydet.
     _kaydet(mesaj.id);
 
-    // 4) TTL bittiyse göster ama iletme.
+    // 4) Gönderen banlıysa normal MESAJ'ını at (gösterme, kaydetme, iletme).
+    //    Id yukarıda "görüldü" kaydedildi; başka komşudan tekrar gelirse
+    //    "tekrar" sayılır. SOS hayat kurtarabilir, GUVENDEYIM de o SOS'u kapatır
+    //    (yoksa ekip kurtulmuş birini arar): ikisi banlı da olsa normal akışta devam eder.
+    if (banlilar.contains(mesaj.gonderenId) && mesaj.tip == MesajTipi.MESAJ) {
+      return const YonlendirmeSonucu(Karar.engellendi);
+    }
+
+    // 5) TTL bittiyse göster ama iletme.
     if (mesaj.ttl <= 0) {
       return const YonlendirmeSonucu(Karar.yeni);
     }
 
-    // 5) TTL'i bir azaltıp geldiği komşu HARİÇ herkese ilet.
+    // 6) TTL'i bir azaltıp geldiği komşu HARİÇ herkese ilet.
     final hedefler = komsular.where((k) => k != geldigiKomsu).toList();
     return YonlendirmeSonucu(
       Karar.yeni,

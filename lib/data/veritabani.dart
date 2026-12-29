@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'mesaj.dart';
 import 'mesaj_kaydi.dart';
+import 'toplanma_alani.dart';
 
 /// Bir cihazın (komşunun) son görülme bilgisi
 class CihazKaydi {
@@ -194,6 +195,47 @@ class DatabaseHelper {
 
   Future<int> mesajSayisi() async =>
       Sqflite.firstIntValue(await _vt.rawQuery('SELECT COUNT(*) FROM mesajlar')) ?? 0;
+
+  // ---------------------------------------------------------------------------
+  // Senkronizasyon (Aşama 5)
+  // ---------------------------------------------------------------------------
+
+  /// Sunucuya henüz gönderilmemiş mesajlar (benimkiler VE mesh'ten aldıklarım),
+  /// eskiden yeniye. [limit] tek istekte gönderilecek en fazla mesaj.
+  Future<List<MesajKaydi>> senkronizeEdilmemisler({int limit = 200}) async {
+    final satirlar = await _vt.query('mesajlar',
+        where: 'senkronize = 0', orderBy: 'alinma ASC, rowid ASC', limit: limit);
+    return satirlar.map(_satirdanKayit).toList();
+  }
+
+  Future<int> senkronizeEdilmemisSayisi() async =>
+      Sqflite.firstIntValue(await _vt.rawQuery('SELECT COUNT(*) FROM mesajlar WHERE senkronize = 0')) ?? 0;
+
+  /// Sunucu kabul etti: bu mesajlar bir daha gönderilmesin
+  Future<void> senkronizeIsaretle(List<String> idler) async {
+    if (idler.isEmpty) return;
+    final soruIsaretleri = List.filled(idler.length, '?').join(',');
+    await _vt.rawUpdate('UPDATE mesajlar SET senkronize = 1 WHERE id IN ($soruIsaretleri)', idler);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toplanma alanları
+  // ---------------------------------------------------------------------------
+
+  /// Sunucudan inen listeyi yazar: eski liste tamamen yenisiyle değişir.
+  Future<void> toplanmaAlanlariniYaz(List<ToplanmaAlani> alanlar) async {
+    await _vt.transaction((txn) async {
+      await txn.delete('toplanma_alanlari');
+      for (final a in alanlar) {
+        await txn.insert('toplanma_alanlari', a.toMap());
+      }
+    });
+  }
+
+  Future<List<ToplanmaAlani>> toplanmaAlanlari() async {
+    final satirlar = await _vt.query('toplanma_alanlari', orderBy: 'id');
+    return satirlar.map(ToplanmaAlani.fromMap).toList();
+  }
 
   MesajKaydi _satirdanKayit(Map<String, Object?> s) {
     final mesaj = Mesaj(

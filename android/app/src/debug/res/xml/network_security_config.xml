@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SADECE DEBUG derlemesinde kullanılır (src/debug altında).
+     Neden domain listesi değil de base-config? Gerçek telefonla denerken sunucu
+     bilgisayarın yerel IP'sinde (ör. 192.168.1.20) olur; Android'in bu dosyası
+     IP aralığı/joker kabul etmediği için her adresi tek tek yazamayız. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

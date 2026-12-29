@@ -3,9 +3,13 @@ import 'package:afet_mesh/mesh/flooding_router.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Testlerde kullanılan örnek mesaj (başkası yazmış)
-Mesaj ornekMesaj({String gonderenId = 'baskasi', int ttl = Mesaj.baslangicTtl}) {
+Mesaj ornekMesaj({
+  String gonderenId = 'baskasi',
+  int ttl = Mesaj.baslangicTtl,
+  MesajTipi tip = MesajTipi.MESAJ,
+}) {
   return Mesaj.yeni(
-    tip: MesajTipi.MESAJ,
+    tip: tip,
     gonderenId: gonderenId,
     gonderenAd: 'Başkası',
     icerik: 'Merhaba',
@@ -20,6 +24,7 @@ class SenkronAg {
   final Map<String, int> alinanSayisi = {}; // düğüm -> kaç kez "yeni" aldı
   final Map<String, int> adimlar = {}; // düğüm -> mesajı kaçıncı adımda aldı
   int tekrarSayisi = 0;
+  int engellenenSayisi = 0; // banlı gönderen yüzünden atılan paket
   int iletimSayisi = 0; // ağda taşınan toplam paket
 
   SenkronAg(List<List<String>> kenarlar) {
@@ -33,8 +38,8 @@ class SenkronAg {
   }
 
   /// [kaynak] düğüm yeni bir mesaj yazar; ağ sakinleşene kadar paketleri taşı.
-  void yay(String kaynak) {
-    final mesaj = ornekMesaj(gonderenId: kaynak);
+  void yay(String kaynak, {MesajTipi tip = MesajTipi.MESAJ}) {
+    final mesaj = ornekMesaj(gonderenId: kaynak, tip: tip);
     final kuyruk = <(String kime, String kimden, Mesaj m)>[];
 
     for (final h in routerlar[kaynak]!.kendiMesajim(mesaj, komsular[kaynak]!)) {
@@ -48,6 +53,7 @@ class SenkronAg {
       final (kime, kimden, m) = kuyruk.removeAt(0);
       final sonuc = routerlar[kime]!.gelenMesaj(m, kimden, komsular[kime]!);
       if (sonuc.karar == Karar.tekrar) tekrarSayisi++;
+      if (sonuc.karar == Karar.engellendi) engellenenSayisi++;
       if (sonuc.karar == Karar.yeni) {
         alinanSayisi[kime] = (alinanSayisi[kime] ?? 0) + 1;
         adimlar[kime] = m.adimSayisi;
@@ -120,6 +126,36 @@ void main() {
       expect(r.gorulduMu(mesajlar.first.id), isFalse); // en eski silindi
       expect(r.gorulduMu(mesajlar.last.id), isTrue);
     });
+
+    test('banlı gönderenin MESAJ\'ı engellenir: gösterilmez, iletilmez, id görüldü sayılır', () {
+      final r = FloodingRouter(benimId: 'ben')..banlilar = {'banli'};
+      final m = ornekMesaj(gonderenId: 'banli', ttl: 5);
+
+      final sonuc = r.gelenMesaj(m, 'a', ['a', 'b', 'c']);
+      expect(sonuc.karar, Karar.engellendi);
+      expect(sonuc.iletilecek, isNull);
+      expect(sonuc.hedefler, isEmpty);
+      expect(r.gorulduMu(m.id), isTrue);
+      // Aynı paket başka komşudan gelirse artık "tekrar"
+      expect(r.gelenMesaj(m, 'b', ['a', 'b', 'c']).karar, Karar.tekrar);
+    });
+
+    test('banlı gönderenin SOS\'u ve GUVENDEYIM\'i engellenmez, normal iletilir', () {
+      final r = FloodingRouter(benimId: 'ben')..banlilar = {'banli'};
+
+      final guvende = ornekMesaj(gonderenId: 'banli', tip: MesajTipi.GUVENDEYIM);
+      expect(r.gelenMesaj(guvende, 'a', ['a', 'b']).karar, Karar.yeni);
+
+      final sos = r.gelenMesaj(ornekMesaj(gonderenId: 'banli', ttl: 5, tip: MesajTipi.SOS), 'a', ['a', 'b']);
+      expect(sos.karar, Karar.yeni);
+      expect(sos.hedefler, ['b']);
+      expect(sos.iletilecek!.ttl, 4);
+    });
+
+    test('banlı olmayan gönderen etkilenmez', () {
+      final r = FloodingRouter(benimId: 'ben')..banlilar = {'banli'};
+      expect(r.gelenMesaj(ornekMesaj(gonderenId: 'temiz'), 'a', ['a', 'b']).karar, Karar.yeni);
+    });
   });
 
   group('Ağ simülasyonu', () {
@@ -169,6 +205,28 @@ void main() {
       // ttl 10 ile başlayan mesaj en fazla 11 adım gider
       expect(ag.adimlar['n11'], 11);
       expect(ag.alinanSayisi.containsKey('n12'), isFalse);
+    });
+
+    test('banlı kişinin MESAJ\'ı ilk komşuda durur, SOS\'u zincirin sonuna ulaşır', () {
+      // zeynep banlı; herkesin router'ı ban listesini biliyor
+      final ag = SenkronAg([
+        ['zeynep', 'mehmet'],
+        ['mehmet', 'ayse'],
+        ['ayse', 'ali'],
+        ['ali', 'ben'],
+      ]);
+      for (final r in ag.routerlar.values) {
+        r.banlilar = {'zeynep'};
+      }
+
+      ag.yay('zeynep');
+      expect(ag.alinanSayisi, isEmpty); // kimse göstermedi
+      expect(ag.engellenenSayisi, 1); // sadece mehmet aldı ve attı
+      expect(ag.iletimSayisi, 1); // mehmet kimseye iletmedi
+
+      ag.yay('zeynep', tip: MesajTipi.SOS);
+      expect(ag.adimlar['ben'], 4); // SOS herkese ulaştı
+      expect(ag.alinanSayisi.keys, unorderedEquals(['mehmet', 'ayse', 'ali', 'ben']));
     });
   });
 }

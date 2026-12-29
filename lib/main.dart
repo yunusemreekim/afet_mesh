@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'data/sync_servisi.dart';
 import 'mesh/mesh_service.dart';
 import 'screens/ana_ekran.dart';
 import 'screens/karsilama_ekrani.dart';
@@ -20,10 +21,28 @@ class AfetMeshApp extends StatefulWidget {
 
 class _AfetMeshAppState extends State<AfetMeshApp> {
   final MeshService _servis = MeshService();
-  late final Future<void> _hazir = _servis.hazirla();
+  late final SyncServisi _sync = SyncServisi(log: _servis.log);
+  late final Future<void> _hazir = _hazirla();
+
+  /// Önce mesh servisi (kimlik, veritabanı), sonra internet senkronizasyonu
+  Future<void> _hazirla() async {
+    await _servis.hazirla();
+    // Sunucudan inen ban listesi değişince mesh'e (benim router'ım ve sahte
+    // ağdaki sanal telefonlar) aktarılsın. baslat dosyadaki listeyi yükleyip
+    // notifyListeners çağırdığı için internetsiz açılışta da liste geçerli olur.
+    _sync.addListener(_banlilariAktar);
+    await _sync.baslat(
+      klasor: _servis.dosyaKlasoru,
+      kimlik: () => (id: _servis.cihazId, ad: _servis.takmaAd),
+    );
+  }
+
+  void _banlilariAktar() => _servis.banlilariAyarla(_sync.banlilar);
 
   @override
   void dispose() {
+    _sync.removeListener(_banlilariAktar);
+    _sync.dispose();
     _servis.dispose();
     super.dispose();
   }
@@ -46,7 +65,7 @@ class _AfetMeshAppState extends State<AfetMeshApp> {
           return ListenableBuilder(
             listenable: _servis,
             builder: (context, _) => _servis.karsilamaTamam
-                ? AnaEkran(servis: _servis)
+                ? AnaEkran(servis: _servis, sync: _sync)
                 : KarsilamaEkrani(servis: _servis),
           );
         },
