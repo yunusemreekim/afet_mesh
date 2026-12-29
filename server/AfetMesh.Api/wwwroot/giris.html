@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afet Mesh · Panel girişi</title>
+  <style>
+    :root { --kirmizi: #c62828; --gri: #5f6b73; --zemin: #f4f6f7; --kart: #fff; --cizgi: #dde3e6; --yazi: #1d2327; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, "Segoe UI", Roboto, sans-serif; color: var(--yazi); background: var(--zemin);
+           min-height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 12px 20px; background: #263238; color: #fff; }
+    header h1 { font-size: 20px; margin: 0; font-weight: 700; }
+    main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    form { width: 340px; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 12px; padding: 24px; }
+    form h2 { margin: 0 0 16px; font-size: 18px; }
+    label { display: block; font-size: 14px; color: var(--gri); margin: 12px 0 4px; }
+    input { width: 100%; padding: 10px; font-size: 15px; border: 1px solid var(--cizgi); border-radius: 8px; }
+    button { width: 100%; margin-top: 20px; padding: 10px; font-size: 15px; font-weight: 600; border: 0; border-radius: 8px;
+             background: #263238; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    #hata { display: none; margin-top: 14px; color: var(--kirmizi); font-weight: 600; font-size: 14px; }
+  </style>
+</head>
+<body>
+<header><h1>Afet Mesh · Kurtarma Paneli</h1></header>
+<main>
+  <form id="form">
+    <h2>Panel girişi</h2>
+    <label for="ad">Kullanıcı adı</label>
+    <input id="ad" autocomplete="username" required autofocus>
+    <label for="sifre">Şifre</label>
+    <input id="sifre" type="password" autocomplete="current-password" required>
+    <button id="gir" type="submit">Giriş yap</button>
+    <div id="hata"></div>
+  </form>
+</main>
+
+<script>
+  // Zaten giriş yapılmışsa doğrudan panele git
+  fetch('/api/panel/ben').then(c => { if (c.ok) location.href = '/'; }).catch(() => {});
+
+  document.getElementById('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const hata = document.getElementById('hata');
+    const buton = document.getElementById('gir');
+    hata.style.display = 'none';
+    buton.disabled = true;
+    try {
+      const cevap = await fetch('/api/panel/giris', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kullaniciAdi: document.getElementById('ad').value,
+          sifre: document.getElementById('sifre').value
+        })
+      });
+      if (cevap.ok) { location.href = '/'; return; }
+      // Hata metnini textContent ile basıyoruz: HTML olarak yorumlanmaz
+      hata.textContent = cevap.status === 401 ? 'Kullanıcı adı ya da şifre yanlış.' : 'Giriş yapılamadı (HTTP ' + cevap.status + ').';
+    } catch (err) {
+      hata.textContent = 'Sunucuya ulaşılamıyor.';
+    }
+    hata.style.display = 'block';
+    buton.disabled = false;
+  });
+</script>
+</body>
+</html>

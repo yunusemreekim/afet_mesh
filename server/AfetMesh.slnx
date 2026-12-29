@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="AfetMesh.Api.Tests/AfetMesh.Api.Tests.csproj" />
+  <Project Path="AfetMesh.Api/AfetMesh.Api.csproj" />
+</Solution>

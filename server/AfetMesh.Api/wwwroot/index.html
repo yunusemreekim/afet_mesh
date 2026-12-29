@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afet Mesh · Kurtarma Paneli</title>
+  <!-- Leaflet (harita) + OpenStreetMap karoları. İnternet gerekir. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <style>
+    :root {
+      --kirmizi: #c62828; --turuncu: #e65100; --yesil: #2e7d32; --mavi: #1565c0;
+      --gri: #5f6b73; --zemin: #f4f6f7; --kart: #fff; --cizgi: #dde3e6; --yazi: #1d2327;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, "Segoe UI", Roboto, sans-serif; color: var(--yazi); background: var(--zemin); }
+    header { display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 52px; background: #263238; color: #fff; }
+    header h1 { font-size: 20px; margin: 0; font-weight: 700; white-space: nowrap; }
+    header .sayac { font-size: 15px; opacity: .9; white-space: nowrap; }
+    header .sag { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: 13px; }
+    header .sag .soluk { opacity: .8; }
+    header button.cikis { padding: 6px 12px; border: 1px solid #fff6; background: transparent; color: #fff; border-radius: 8px; cursor: pointer; }
+    nav.sekmeler { display: flex; gap: 4px; }
+    nav.sekmeler button { padding: 8px 14px; border: 0; border-radius: 8px; background: transparent; color: #fffc; font-size: 14px; font-weight: 600; cursor: pointer; }
+    nav.sekmeler button.secili { background: #fff2; color: #fff; }
+    #hata { display: none; padding: 10px 20px; background: #fff3e0; color: var(--turuncu); font-weight: 600; border-bottom: 1px solid #ffcc80; }
+
+    /* Sekmeler */
+    .sekme { display: none; height: calc(100vh - 52px); }
+    .sekme.acik { display: block; }
+    #sekme-harita.acik { display: grid; grid-template-columns: 400px 1fr; }
+    #sekme-mesajlar, #sekme-hesaplar { overflow-y: auto; padding: 16px 20px; }
+    #liste { overflow-y: auto; padding: 12px; border-right: 1px solid var(--cizgi); }
+    #harita { height: 100%; }
+
+    h3.bolum { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--gri); margin: 8px 2px 10px; }
+    .filtre { display: flex; gap: 8px; margin-bottom: 12px; }
+    .filtre button { flex: 1; padding: 8px; border: 1px solid var(--cizgi); background: var(--kart); border-radius: 8px; font-size: 14px; cursor: pointer; }
+    .filtre button.secili { background: #263238; color: #fff; border-color: #263238; }
+    .secenek { font-size: 14px; color: var(--gri); display: flex; align-items: center; gap: 6px; margin: 0 2px 10px; }
+    .kart { background: var(--kart); border: 1px solid var(--cizgi); border-left: 6px solid var(--gri); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }
+    .kart.bekliyor { border-left-color: var(--kirmizi); }
+    .kart.kesildi { border-left-color: var(--turuncu); }
+    .kart.ulasildi, .kart.guvende { border-left-color: var(--yesil); opacity: .85; }
+    .kart.iletisimde { border-left-color: var(--mavi); }
+    .kart .ust { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .kart .ad, a.kisi { font-size: 17px; font-weight: 700; color: inherit; text-decoration: none; }
+    a.kisi:hover { text-decoration: underline; }
+    table a.kisi { font-size: 14px; }
+    .etiket { font-size: 12px; font-weight: 700; color: #fff; padding: 2px 8px; border-radius: 10px; background: var(--gri); white-space: nowrap; }
+    .etiket.bekliyor, .etiket.SOS, .etiket.banli { background: var(--kirmizi); }
+    .etiket.kesildi { background: var(--turuncu); }
+    .etiket.ulasildi, .etiket.guvende, .etiket.GUVENDEYIM { background: var(--yesil); }
+    .etiket.iletisimde { background: var(--mavi); }
+    .kart .bilgi { font-size: 14px; color: var(--gri); margin-top: 6px; line-height: 1.5; }
+    button.eylem { margin-top: 10px; padding: 8px 14px; font-size: 14px; font-weight: 600; border: 0; border-radius: 8px; cursor: pointer; }
+    button.ulas, button.ilgi { background: var(--yesil); color: #fff; }
+    button.ilgi { background: var(--mavi); }
+    button.tehlike { background: var(--kirmizi); color: #fff; }
+    button.geri { background: transparent; color: var(--gri); border: 1px solid var(--cizgi); }
+    .bos { color: var(--gri); text-align: center; padding: 30px 10px; }
+    .lejant { display: flex; gap: 14px; font-size: 13px; color: var(--gri); margin: 4px 2px 12px; flex-wrap: wrap; }
+    .lejant span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; background: var(--r); }
+
+    /* Mesajlar ve hesaplar tabloları */
+    .arac { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; font-size: 14px; }
+    .arac select, .arac input, form.hesap input, form.hesap select { padding: 7px 9px; font-size: 14px; border: 1px solid var(--cizgi); border-radius: 8px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 10px; overflow: hidden; margin-bottom: 22px; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--cizgi); vertical-align: top; }
+    th { background: #eef1f3; font-weight: 600; color: var(--gri); }
+    td.icerik { white-space: pre-wrap; word-break: break-word; max-width: 520px; }
+    td.zaman { white-space: nowrap; color: var(--gri); }
+    form.hesap { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; background: var(--kart); border: 1px solid var(--cizgi); border-radius: 10px; padding: 14px; margin-bottom: 18px; }
+    form.hesap button { margin-top: 0; }
+
+    /* Kişi kartı: sağdan açılan çekmece */
+    #kisi-karti { display: none; position: fixed; top: 52px; right: 0; bottom: 0; width: 440px; max-width: 100%; z-index: 2000;
+                  background: var(--kart); border-left: 1px solid var(--cizgi); box-shadow: -6px 0 20px #0002; overflow-y: auto; padding: 16px 18px; }
+    #kisi-karti.acik { display: block; }
+    #kisi-karti .kapat { position: absolute; top: 10px; right: 12px; border: 0; background: transparent; font-size: 24px; cursor: pointer; color: var(--gri); }
+    #kisi-karti h2 { margin: 0 30px 8px 0; font-size: 20px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    #kisi-karti .bilgi { font-size: 14px; color: var(--gri); line-height: 1.6; }
+    #kisi-karti .blok { border-top: 1px solid var(--cizgi); margin-top: 14px; padding-top: 12px; }
+    #kisi-karti textarea { width: 100%; min-height: 60px; padding: 8px; font: inherit; font-size: 14px; border: 1px solid var(--cizgi); border-radius: 8px; }
+    #kisi-karti .gecmis-mesaj { font-size: 14px; border-bottom: 1px solid var(--cizgi); padding: 8px 0; }
+    #kisi-karti .gecmis-mesaj .zaman { color: var(--gri); font-size: 12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Afet Mesh · Kurtarma Paneli</h1>
+  <nav class="sekmeler">
+    <button data-sekme="harita" class="secili">Harita / SOS</button>
+    <button data-sekme="mesajlar">Mesajlar</button>
+    <button data-sekme="hesaplar" id="sekme-dugmesi-hesaplar" hidden>Hesaplar</button>
+  </nav>
+  <span class="sayac" id="sayac"></span>
+  <div class="sag">
+    <span class="soluk" id="guncelleme">yükleniyor…</span>
+    <span id="kullanici"></span>
+    <button class="cikis" id="cikis">Çıkış</button>
+  </div>
+</header>
+<div id="hata">Sunucuya ulaşılamıyor. 10 saniye sonra tekrar denenecek.</div>
+
+<!-- Sekme 1: harita + SOS listesi -->
+<main id="sekme-harita" class="sekme acik">
+  <section id="liste">
+    <h3 class="bolum">İletişimdeki telefonlar</h3>
+    <div id="iletisimdekiler"></div>
+
+    <h3 class="bolum">Genel</h3>
+    <div class="filtre">
+      <button id="f-bekleyen" class="secili">Yardım bekleyenler</button>
+      <button id="f-hepsi">Hepsi</button>
+    </div>
+    <label class="secenek"><input type="checkbox" id="sos-gecmis"> Geçmişi göster (30 dk önce kapananlar)</label>
+    <div class="lejant">
+      <span style="--r: var(--kirmizi)">Bekliyor</span>
+      <span style="--r: var(--turuncu)">Sinyal kesildi</span>
+      <span style="--r: var(--yesil)">Ulaşıldı / güvende</span>
+      <span style="--r: var(--mavi)">İletişimde</span>
+    </div>
+    <div id="kartlar"></div>
+  </section>
+  <div id="harita"></div>
+</main>
+
+<!-- Sekme 2: tüm mesajlar -->
+<main id="sekme-mesajlar" class="sekme">
+  <div class="arac">
+    <label>Tip
+      <select id="m-tip">
+        <option value="">Hepsi</option>
+        <option value="MESAJ">Mesaj</option>
+        <option value="SOS">SOS</option>
+        <option value="GUVENDEYIM">Güvendeyim</option>
+      </select>
+    </label>
+    <label>Kişi <select id="m-kisi"><option value="">Herkes</option></select></label>
+    <label class="secenek" style="margin:0"><input type="checkbox" id="m-gecmis"> Geçmişi göster</label>
+    <span id="m-sayi" style="color: var(--gri)"></span>
+  </div>
+  <h3 class="bolum">İletişimdeki telefonlar</h3>
+  <div id="m-iletisimde"></div>
+  <h3 class="bolum">Genel</h3>
+  <div id="m-genel"></div>
+</main>
+
+<!-- Sekme 3: panel hesapları (sadece admin) -->
+<main id="sekme-hesaplar" class="sekme">
+  <form class="hesap" id="hesap-formu">
+    <strong>Yeni hesap</strong>
+    <input id="h-ad" placeholder="Kullanıcı adı" required minlength="3" maxlength="50" autocomplete="off">
+    <input id="h-sifre" type="password" placeholder="Şifre (en az 6)" required minlength="6" maxlength="100" autocomplete="new-password">
+    <select id="h-rol">
+      <option value="Operator">Operatör</option>
+      <option value="Admin">Admin</option>
+    </select>
+    <button class="eylem ulas" type="submit">Ekle</button>
+  </form>
+  <div id="hesap-listesi"></div>
+</main>
+
+<!-- Gönderenin adına tıklayınca açılan kişi kartı -->
+<aside id="kisi-karti">
+  <button class="kapat" id="kart-kapat" title="Kapat">×</button>
+  <div id="kart-icerik"></div>
+</aside>
+
+<script>
+  // ---------------------------------------------------------------------------
+  // Ayarlar ve durum
+  // ---------------------------------------------------------------------------
+  const YENILEME_MS = 10000;
+  const RENK = { bekliyor: '#c62828', kesildi: '#e65100', ulasildi: '#2e7d32', guvende: '#2e7d32', iletisimde: '#1565c0' };
+  const ETIKET = { bekliyor: 'Bekliyor', kesildi: 'Sinyal kesildi', ulasildi: 'Ulaşıldı', guvende: 'Güvende' };
+  const TIP_ADI = { MESAJ: 'Mesaj', SOS: 'SOS', GUVENDEYIM: 'Güvendeyim' };
+
+  let ben = null;                 // oturumdaki panel kullanıcısı {id, kullaniciAdi, rol}
+  let sekme = 'harita';
+  let sadeceBekleyenler = true;
+  let olaylar = [];               // /api/sos
+  let takipler = [];              // /api/takipler ("İletişimdeki telefonlar")
+  let mesajlar = [];              // /api/mesajlar
+  let acikKisi = null;            // kartı açık olan gonderenId
+  const isaretler = new Map();    // anahtar -> Leaflet işareti
+  let kartIsareti = null;         // kişi kartındaki "Haritada göster" işareti
+  let ilkYukleme = true;
+
+  // Harita: başlangıçta İstanbul
+  const harita = L.map('harita').setView([41.015, 28.98], 11);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap katkıcıları'
+  }).addTo(harita);
+
+  // ---------------------------------------------------------------------------
+  // Yardımcılar
+  // ---------------------------------------------------------------------------
+
+  // İsimler, mesajlar, ban nedeni, hesap adları dışarıdan geliyor: HTML olarak
+  // basmadan önce MUTLAKA kaçışla (XSS önlemi). Aşağıda her kullanıcı verisi buradan geçer.
+  function kacis(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function gecenSure(iso) {
+    if (!iso) return 'bilinmiyor';
+    const sn = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (sn < 60) return sn + ' sn önce';
+    if (sn < 3600) return Math.floor(sn / 60) + ' dk önce';
+    if (sn < 86400) return Math.floor(sn / 3600) + ' sa önce';
+    return Math.floor(sn / 86400) + ' gün önce';
+  }
+
+  function saat(iso) {
+    return iso ? new Date(iso).toLocaleString('tr-TR') : '';
+  }
+
+  const adminMi = () => ben && ben.rol === 'Admin';
+
+  // Gönderen adını kişi kartını açan bağlantı olarak yazar
+  function kisiBaglantisi(gonderenId, ad) {
+    return `<a href="#" class="kisi" data-kisi="${kacis(gonderenId)}">${kacis(ad || '?')}</a>`;
+  }
+
+  // Tüm API çağrıları buradan: 401 → giriş sayfası, diğer hatalar → Error(mesaj)
+  async function api(yontem, yol, govde) {
+    const ayar = { method: yontem, headers: {} };
+    if (govde !== undefined) {
+      ayar.headers['Content-Type'] = 'application/json';
+      ayar.body = JSON.stringify(govde);
+    }
+    const cevap = await fetch(yol, ayar);
+    if (cevap.status === 401) {
+      location.href = 'giris.html';
+      throw new Error('Oturum kapalı');
+    }
+    if (!cevap.ok) throw new Error(await hataMetni(cevap));
+    if (cevap.status === 204) return null;
+    const tur = cevap.headers.get('Content-Type') || '';
+    return tur.includes('json') ? cevap.json() : cevap.text();
+  }
+
+  async function hataMetni(cevap) {
+    if (cevap.status === 403) return 'Bu işlem için yetkiniz yok.';
+    const metin = await cevap.text();
+    try {
+      const j = JSON.parse(metin);
+      if (j.errors) return Object.values(j.errors).flat().join(' ');
+      return j.title || metin;
+    } catch {
+      return metin || ('HTTP ' + cevap.status);
+    }
+  }
+
+  // Olayın görünen durumu: bekliyor / kesildi / ulasildi / guvende
+  function gorunum(o) {
+    if (o.durum === 'Ulasildi') return 'ulasildi';
+    if (o.guvende) return 'guvende';
+    return o.sinyalKesildi ? 'kesildi' : 'bekliyor';
+  }
+  const acikMi = o => ['bekliyor', 'kesildi'].includes(gorunum(o));
+
+  function bilgiSatirlari(o) {
+    const satirlar = [];
+    const pil = o.pil != null ? 'pil %' + o.pil : 'pil bilinmiyor';
+    satirlar.push(pil + ' · son konum ' + (o.sonKonumZamani ? gecenSure(o.sonKonumZamani) : 'yok'));
+    // adim 0: SOS'u gönderen kişinin telefonu kendisi yüklemiş
+    const yol = o.adim === 0 ? 'kendi telefonundan' : o.adim + ' adım';
+    satirlar.push(yol + ' · ' + o.iletenCihazSayisi + ' telefon yükledi · ' + o.tekrarSayisi + ' SOS');
+    if (o.durumZamani && !acikMi(o)) satirlar.push(ETIKET[gorunum(o)] + ' · ' + gecenSure(o.durumZamani));
+    return satirlar;
+  }
+
+  function durumButonu(o) {
+    const g = gorunum(o);
+    if (g === 'bekliyor' || g === 'kesildi')
+      return `<button class="eylem ulas" data-olay="${kacis(o.olayId)}" data-durum="Ulasildi">Ulaşıldı</button>`;
+    if (g === 'ulasildi')
+      return `<button class="eylem geri" data-olay="${kacis(o.olayId)}" data-durum="Bekliyor">Geri al</button>`;
+    return '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Veri
+  // ---------------------------------------------------------------------------
+  async function yenile() {
+    try {
+      if (sekme === 'harita') {
+        const gecmis = document.getElementById('sos-gecmis').checked;
+        [olaylar, takipler] = await Promise.all([
+          api('GET', '/api/sos' + (gecmis ? '?gecmis=true' : '')),
+          api('GET', '/api/takipler')
+        ]);
+        haritaSekmesiniCiz();
+      } else if (sekme === 'mesajlar') {
+        const gecmis = document.getElementById('m-gecmis').checked;
+        mesajlar = await api('GET', '/api/mesajlar' + (gecmis ? '?gecmis=true' : ''));
+        mesajlarSekmesiniCiz();
+      } else if (sekme === 'hesaplar') {
+        await hesaplariYenile();
+      }
+      document.getElementById('hata').style.display = 'none';
+      document.getElementById('guncelleme').textContent =
+        'son güncelleme ' + new Date().toLocaleTimeString('tr-TR');
+    } catch (e) {
+      document.getElementById('hata').style.display = 'block';
+    }
+  }
+
+  async function durumDegistir(olayId, durum) {
+    try {
+      await api('PUT', '/api/sos/' + encodeURIComponent(olayId) + '/durum', { durum });
+    } catch (e) {
+      alert('Durum güncellenemedi: ' + e.message);
+    }
+    yenile();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sekme 1: harita + SOS
+  // ---------------------------------------------------------------------------
+  function haritaSekmesiniCiz() {
+    const bekleyenSayisi = olaylar.filter(acikMi).length;
+    document.getElementById('sayac').textContent = bekleyenSayisi + ' kişi yardım bekliyor';
+
+    // İletişimdeki telefonlar: bir operatörün üstlendiği kişiler (asla gizlenmez)
+    const takipEdilen = new Set(takipler.map(t => t.gonderenId));
+    const ilet = document.getElementById('iletisimdekiler');
+    if (takipler.length === 0) {
+      ilet.innerHTML = '<div class="bos">Henüz kimseyle ilgilenilmiyor.</div>';
+    } else {
+      ilet.innerHTML = takipler.map(t => {
+        // Kişinin açık bir SOS'u varsa "Ulaşıldı" buradan da denebilsin
+        const sos = olaylar.find(o => o.gonderenId === t.gonderenId && acikMi(o));
+        const pil = t.pil != null ? 'pil %' + t.pil : 'pil bilinmiyor';
+        return `<div class="kart iletisimde" data-kart="kisi:${kacis(t.gonderenId)}">
+            <div class="ust">${kisiBaglantisi(t.gonderenId, t.ad)}
+              <span class="etiket iletisimde">${kacis(t.operatorAdi)} ilgileniyor</span>
+              ${sos ? `<span class="etiket ${gorunum(sos)}">${ETIKET[gorunum(sos)]}</span>` : ''}
+              ${t.banli ? '<span class="etiket banli">Banlı</span>' : ''}</div>
+            <div class="bilgi">${kacis(pil)} · son mesaj ${kacis(gecenSure(t.sonZaman))}</div>
+            ${sos ? durumButonu(sos) : ''}
+          </div>`;
+      }).join('');
+    }
+
+    // Genel: takip edilmeyen kişilerin SOS olayları
+    const genel = olaylar.filter(o => !takipEdilen.has(o.gonderenId));
+    const gosterilen = sadeceBekleyenler ? genel.filter(acikMi) : genel;
+    const kutu = document.getElementById('kartlar');
+    if (gosterilen.length === 0) {
+      kutu.innerHTML = '<div class="bos">' +
+        (sadeceBekleyenler ? 'Yardım bekleyen kimse yok.' : 'Gösterilecek SOS yok.') + '</div>';
+    } else {
+      kutu.innerHTML = gosterilen.map(o => {
+        const g = gorunum(o);
+        const kesildiNotu = g === 'kesildi'
+          ? `<div class="bilgi" style="color: var(--turuncu); font-weight:600">Sinyal kesildi · son SOS ${kacis(gecenSure(o.sonZaman))}</div>`
+          : '';
+        return `<div class="kart ${g}" data-kart="olay:${kacis(o.olayId)}">
+            <div class="ust">${kisiBaglantisi(o.gonderenId, o.gonderenAd)}
+              <span class="etiket ${g}">${ETIKET[g]}</span>
+              ${o.banli ? '<span class="etiket banli">Banlı</span>' : ''}</div>
+            ${kesildiNotu}
+            <div class="bilgi">${bilgiSatirlari(o).map(kacis).join('<br>')}</div>
+            ${durumButonu(o)}
+          </div>`;
+      }).join('');
+    }
+
+    // Harita işaretleri: listede görünen SOS'lar + iletişimdeki kişilerin son konumu
+    const kalacak = new Set();
+    const isaretKoy = (anahtar, enlem, boylam, renk, popup) => {
+      kalacak.add(anahtar);
+      const stil = { radius: 11, color: '#fff', weight: 3, fillColor: renk, fillOpacity: 0.95 };
+      let isaret = isaretler.get(anahtar);
+      if (isaret) {
+        isaret.setLatLng([enlem, boylam]).setStyle(stil).setPopupContent(popup);
+      } else {
+        isaret = L.circleMarker([enlem, boylam], stil).bindPopup(popup).addTo(harita);
+        isaretler.set(anahtar, isaret);
+      }
+    };
+    for (const o of gosterilen) {
+      if (o.enlem == null || o.boylam == null) continue;
+      const g = gorunum(o);
+      isaretKoy('olay:' + o.olayId, o.enlem, o.boylam, RENK[g],
+        `${kisiBaglantisi(o.gonderenId, o.gonderenAd)} · ${ETIKET[g]}<br>${bilgiSatirlari(o).map(kacis).join('<br>')}`);
+    }
+    for (const t of takipler) {
+      if (t.enlem == null || t.boylam == null) continue;
+      isaretKoy('kisi:' + t.gonderenId, t.enlem, t.boylam, RENK.iletisimde,
+        `${kisiBaglantisi(t.gonderenId, t.ad)}<br>${kacis(t.operatorAdi)} ilgileniyor · son mesaj ${kacis(gecenSure(t.sonZaman))}`);
+    }
+    for (const [anahtar, isaret] of isaretler) {
+      if (!kalacak.has(anahtar)) { harita.removeLayer(isaret); isaretler.delete(anahtar); }
+    }
+
+    // İlk açılışta haritayı işaretlere sığdır
+    if (ilkYukleme && isaretler.size > 0) {
+      harita.fitBounds(L.featureGroup([...isaretler.values()]).getBounds().pad(0.3), { maxZoom: 16 });
+      ilkYukleme = false;
+    }
+  }
+
+  document.getElementById('liste').addEventListener('click', e => {
+    if (e.target.closest('[data-kisi]')) return; // ada tıklandı: kişi kartı (aşağıdaki genel dinleyici)
+    const buton = e.target.closest('button[data-olay]');
+    if (buton) {
+      durumDegistir(buton.dataset.olay, buton.dataset.durum);
+      return;
+    }
+    // Karta tıklayınca haritada o kişiye git
+    const kart = e.target.closest('[data-kart]');
+    const isaret = kart && isaretler.get(kart.dataset.kart);
+    if (isaret) { harita.setView(isaret.getLatLng(), 16); isaret.openPopup(); }
+  });
+
+  function filtreSec(bekleyen) {
+    sadeceBekleyenler = bekleyen;
+    document.getElementById('f-bekleyen').classList.toggle('secili', bekleyen);
+    document.getElementById('f-hepsi').classList.toggle('secili', !bekleyen);
+    ilkYukleme = true;
+    haritaSekmesiniCiz();
+  }
+  document.getElementById('f-bekleyen').onclick = () => filtreSec(true);
+  document.getElementById('f-hepsi').onclick = () => filtreSec(false);
+  document.getElementById('sos-gecmis').onchange = () => yenile();
+
+  // ---------------------------------------------------------------------------
+  // Sekme 2: mesajlar
+  // ---------------------------------------------------------------------------
+  function mesajlarSekmesiniCiz() {
+    // Kişi filtresinin seçenekleri: gelen mesajlardaki gönderenler (seçim korunur)
+    const kisiSecimi = document.getElementById('m-kisi');
+    const secili = kisiSecimi.value;
+    const kisiler = new Map();
+    for (const m of mesajlar) if (!kisiler.has(m.gonderenId)) kisiler.set(m.gonderenId, m.gonderenAd);
+    kisiSecimi.innerHTML = '<option value="">Herkes</option>' +
+      [...kisiler].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'tr'))
+        .map(([id, ad]) => `<option value="${kacis(id)}">${kacis(ad)}</option>`).join('');
+    kisiSecimi.value = kisiler.has(secili) ? secili : '';
+
+    const tip = document.getElementById('m-tip').value;
+    const kisi = kisiSecimi.value;
+    const suzulmus = mesajlar.filter(m => (!tip || m.tip === tip) && (!kisi || m.gonderenId === kisi));
+    document.getElementById('m-sayi').textContent = suzulmus.length + ' mesaj';
+
+    // İki bölüm: bir operatörün ilgilendiği kişilerin mesajları üstte
+    const iletisimde = suzulmus.filter(m => m.ilgilenenOperator);
+    const genel = suzulmus.filter(m => !m.ilgilenenOperator);
+    document.getElementById('m-iletisimde').innerHTML = mesajTablosu(iletisimde, true);
+    document.getElementById('m-genel').innerHTML = mesajTablosu(genel, false);
+  }
+
+  function mesajTablosu(liste, operatorSutunu) {
+    if (liste.length === 0) return '<div class="bos">Mesaj yok.</div>';
+    const satirlar = liste.map(m => `<tr>
+        <td class="zaman">${kacis(saat(m.zaman))}</td>
+        <td><span class="etiket ${kacis(m.tip)}">${kacis(TIP_ADI[m.tip] || m.tip)}</span></td>
+        <td>${kisiBaglantisi(m.gonderenId, m.gonderenAd)} ${m.banli ? '<span class="etiket banli">Banlı</span>' : ''}</td>
+        ${operatorSutunu ? `<td>${kacis(m.ilgilenenOperator)}</td>` : ''}
+        <td class="icerik">${kacis(m.icerik)}</td>
+        <td>${m.pil != null ? '%' + kacis(m.pil) : ''}</td>
+        <td>${m.adim === 0 ? 'kendi' : kacis(m.adim)}</td>
+      </tr>`).join('');
+    return `<table><thead><tr><th>Zaman</th><th>Tip</th><th>Gönderen</th>
+        ${operatorSutunu ? '<th>İlgilenen</th>' : ''}<th>İçerik</th><th>Pil</th><th>Adım</th></tr></thead>
+        <tbody>${satirlar}</tbody></table>`;
+  }
+
+  document.getElementById('m-tip').onchange = () => mesajlarSekmesiniCiz();
+  document.getElementById('m-kisi').onchange = () => mesajlarSekmesiniCiz();
+  document.getElementById('m-gecmis').onchange = () => yenile();
+
+  // ---------------------------------------------------------------------------
+  // Sekme 3: hesaplar (sadece admin)
+  // ---------------------------------------------------------------------------
+  async function hesaplariYenile() {
+    const hesaplar = await api('GET', '/api/panel/hesaplar');
+    document.getElementById('hesap-listesi').innerHTML = `<table>
+      <thead><tr><th>Kullanıcı adı</th><th>Rol</th><th>Oluşturma</th><th></th></tr></thead>
+      <tbody>${hesaplar.map(h => `<tr>
+        <td>${kacis(h.kullaniciAdi)}${h.id === ben.id ? ' (siz)' : ''}</td>
+        <td>${h.rol === 'Admin' ? 'Admin' : 'Operatör'}</td>
+        <td class="zaman">${kacis(saat(h.olusturma))}</td>
+        <td>${h.id === ben.id ? '' :
+          `<button class="eylem tehlike" style="margin:0" data-hesap-sil="${kacis(h.id)}" data-ad="${kacis(h.kullaniciAdi)}">Sil</button>`}</td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  document.getElementById('hesap-formu').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api('POST', '/api/panel/hesaplar', {
+        kullaniciAdi: document.getElementById('h-ad').value,
+        sifre: document.getElementById('h-sifre').value,
+        rol: document.getElementById('h-rol').value
+      });
+      e.target.reset();
+    } catch (err) {
+      alert('Hesap eklenemedi: ' + err.message);
+    }
+    hesaplariYenile().catch(() => {});
+  });
+
+  document.getElementById('hesap-listesi').addEventListener('click', async e => {
+    const buton = e.target.closest('button[data-hesap-sil]');
+    if (!buton) return;
+    if (!confirm(buton.dataset.ad + ' hesabı silinsin mi?')) return;
+    try {
+      await api('DELETE', '/api/panel/hesaplar/' + encodeURIComponent(buton.dataset.hesapSil));
+    } catch (err) {
+      alert('Silinemedi: ' + err.message);
+    }
+    hesaplariYenile().catch(() => {});
+  });
+
+  // ---------------------------------------------------------------------------
+  // Kişi kartı
+  // ---------------------------------------------------------------------------
+  async function kartAc(gonderenId) {
+    acikKisi = gonderenId;
+    const cekmece = document.getElementById('kisi-karti');
+    cekmece.classList.add('acik');
+    let k;
+    try {
+      k = await api('GET', '/api/kisiler/' + encodeURIComponent(gonderenId));
+    } catch (e) {
+      document.getElementById('kart-icerik').innerHTML = `<div class="bos">${kacis(e.message)}</div>`;
+      return;
+    }
+    if (acikKisi !== gonderenId) return; // bu arada başka kart açıldı
+
+    const pil = k.pil != null ? '%' + k.pil : 'bilinmiyor';
+    const konum = k.enlem != null && k.boylam != null
+      ? `${kacis(k.enlem.toFixed(5))}, ${kacis(k.boylam.toFixed(5))} (${kacis(gecenSure(k.sonKonumZamani))})
+         <button class="eylem geri" style="margin:0 0 0 6px; padding:4px 10px" id="kart-haritada">Haritada göster</button>`
+      : 'yok';
+
+    // Takip: kimse yoksa "İlgileniyorum"; üstlenen kişi ya da admin "Bırak" diyebilir
+    let takip;
+    if (!k.ilgilenenOperator) {
+      takip = `<div class="bilgi">Kimse ilgilenmiyor.</div>
+        <button class="eylem ilgi" id="kart-ilgi">İlgileniyorum</button>`;
+    } else {
+      const benim = k.ilgilenenOperatorId === ben.id;
+      takip = `<div class="bilgi"><span class="etiket iletisimde">${kacis(k.ilgilenenOperator)} ilgileniyor</span>
+        · ${kacis(gecenSure(k.takipBaslangic))}</div>
+        ${benim || adminMi() ? '<button class="eylem geri" id="kart-birak">Bırak</button>' : ''}`;
+    }
+
+    // Ban: sadece admin değiştirebilir; operatör sadece durumu görür
+    let ban = '';
+    if (k.banli) {
+      ban = `<div class="bilgi"><span class="etiket banli">Banlı</span>
+          ${kacis(gecenSure(k.banZamani))}${k.banlayan ? ' · banlayan: ' + kacis(k.banlayan) : ''}<br>
+          Neden: ${kacis(k.banNedeni || '(belirtilmemiş)')}<br>
+          Normal mesajları sunucuda kaydedilmiyor ve mesh'te iletilmiyor. SOS ve Güvendeyim mesajları her zaman geçer.</div>
+        ${adminMi() ? '<button class="eylem geri" id="kart-ban-kaldir">Banı kaldır</button>' : ''}`;
+    } else if (adminMi()) {
+      ban = `<div class="bilgi">Ban nedeni:</div>
+        <textarea id="kart-ban-neden" maxlength="250" placeholder="ör. sahte SOS, hakaret, spam"></textarea>
+        <button class="eylem tehlike" id="kart-banla">Banla</button>`;
+    }
+
+    const gecmis = k.mesajlar.length === 0 ? '<div class="bos">Mesaj yok.</div>' :
+      k.mesajlar.map(m => `<div class="gecmis-mesaj">
+          <span class="etiket ${kacis(m.tip)}">${kacis(TIP_ADI[m.tip] || m.tip)}</span>
+          <span class="zaman">${kacis(saat(m.zaman))}${m.pil != null ? ' · pil %' + kacis(m.pil) : ''}</span>
+          ${m.icerik ? `<div style="white-space:pre-wrap; word-break:break-word">${kacis(m.icerik)}</div>` : ''}
+        </div>`).join('');
+
+    document.getElementById('kart-icerik').innerHTML = `
+      <h2>${kacis(k.ad)} ${k.banli ? '<span class="etiket banli">Banlı</span>' : ''}</h2>
+      <div class="bilgi">
+        Pil: ${kacis(pil)}<br>
+        Son görülme: ${kacis(gecenSure(k.sonGorulme))}<br>
+        Son konum: ${konum}
+      </div>
+      <div class="blok"><strong>İlgilenen operatör</strong>${takip}</div>
+      ${ban ? `<div class="blok"><strong>Ban</strong>${ban}</div>` : ''}
+      <div class="blok"><strong>Mesaj geçmişi</strong> <span class="bilgi">(${k.mesajlar.length})</span>${gecmis}</div>`;
+
+    // Düğmeler
+    const dugme = (id, is) => { const b = document.getElementById(id); if (b) b.onclick = is; };
+    dugme('kart-haritada', () => haritadaGoster(k));
+    dugme('kart-ilgi', () => kartIslemi('POST', '/takip'));
+    dugme('kart-birak', () => kartIslemi('DELETE', '/takip'));
+    dugme('kart-ban-kaldir', () => {
+      if (confirm(k.ad + ' kişisinin banı kaldırılsın mı?')) kartIslemi('DELETE', '/ban');
+    });
+    dugme('kart-banla', () => {
+      if (confirm(k.ad + ' banlansın mı? Normal mesajları artık iletilmeyecek (SOS ve Güvendeyim geçer).'))
+        kartIslemi('POST', '/ban', { neden: document.getElementById('kart-ban-neden').value });
+    });
+  }
+
+  async function kartIslemi(yontem, ek, govde) {
+    const id = acikKisi;
+    try {
+      await api(yontem, '/api/kisiler/' + encodeURIComponent(id) + ek, govde);
+    } catch (e) {
+      alert(e.message);
+    }
+    kartAc(id);
+    yenile();
+  }
+
+  function kartiKapat() {
+    acikKisi = null;
+    document.getElementById('kisi-karti').classList.remove('acik');
+  }
+
+  function haritadaGoster(k) {
+    sekmeSec('harita');
+    if (kartIsareti) harita.removeLayer(kartIsareti);
+    kartIsareti = L.circleMarker([k.enlem, k.boylam],
+      { radius: 13, color: '#000', weight: 3, fillColor: RENK.iletisimde, fillOpacity: 0.9 })
+      .bindPopup(`<b>${kacis(k.ad)}</b><br>son konum ${kacis(gecenSure(k.sonKonumZamani))}`)
+      .addTo(harita);
+    harita.setView([k.enlem, k.boylam], 16);
+    kartIsareti.openPopup();
+  }
+
+  document.getElementById('kart-kapat').onclick = kartiKapat;
+
+  // Herhangi bir yerdeki gönderen adı (liste, tablo, harita balonu) kişi kartını açar.
+  // Yakalama (capture) aşamasında dinliyoruz: Leaflet balonları tıklamanın
+  // yayılmasını durdursa bile çalışsın.
+  document.addEventListener('click', e => {
+    const bag = e.target.closest('[data-kisi]');
+    if (!bag) return;
+    e.preventDefault();
+    kartAc(bag.dataset.kisi);
+  }, true);
+
+  // ---------------------------------------------------------------------------
+  // Sekmeler, oturum, açılış
+  // ---------------------------------------------------------------------------
+  function sekmeSec(ad) {
+    sekme = ad;
+    for (const b of document.querySelectorAll('nav.sekmeler button'))
+      b.classList.toggle('secili', b.dataset.sekme === ad);
+    for (const s of document.querySelectorAll('main.sekme'))
+      s.classList.toggle('acik', s.id === 'sekme-' + ad);
+    if (ad === 'harita') harita.invalidateSize(); // gizliyken boyutu yanlış hesaplanmış olabilir
+    yenile();
+  }
+  for (const b of document.querySelectorAll('nav.sekmeler button')) b.onclick = () => sekmeSec(b.dataset.sekme);
+
+  document.getElementById('cikis').onclick = async () => {
+    try { await fetch('/api/panel/cikis', { method: 'POST' }); } catch { /* yine de giriş sayfasına */ }
+    location.href = 'giris.html';
+  };
+
+  // Açılış: önce oturumu sor. 401 ise api() giris.html'e yönlendirir.
+  async function basla() {
+    try {
+      ben = await api('GET', '/api/panel/ben');
+    } catch (e) {
+      document.getElementById('hata').style.display = 'block';
+      setTimeout(basla, YENILEME_MS); // sunucu kapalıysa tekrar dene
+      return;
+    }
+    document.getElementById('hata').style.display = 'none';
+    document.getElementById('kullanici').textContent =
+      ben.kullaniciAdi + ' · ' + (adminMi() ? 'Admin' : 'Operatör');
+    document.getElementById('sekme-dugmesi-hesaplar').hidden = !adminMi();
+    yenile();
+    setInterval(yenile, YENILEME_MS);
+  }
+  basla();
+</script>
+</body>
+</html>
